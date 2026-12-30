@@ -32,6 +32,8 @@ final class AgentSession: ObservableObject {
     @Published private(set) var stopped = false
     @Published private(set) var steps: [AgentStepLog] = []
     @Published var confirming = false
+    /// Suppresses self-cancellation while Drive mode smoothly warps the real cursor.
+    var dispatchingMotion = false
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var lastEscape: Date?
@@ -61,7 +63,7 @@ final class AgentSession: ObservableObject {
         if event.type == .keyDown && event.keyCode == 53 {
             if let lastEscape, Date().timeIntervalSince(lastEscape) < 1 { stop() }
             lastEscape = Date()
-        } else if mode == .drive || mode == .dryRun {
+        } else if (mode == .drive || mode == .dryRun) && !(dispatchingMotion && event.type == .mouseMoved) {
             stop()
         }
     }
@@ -104,6 +106,7 @@ final class AgentSession: ObservableObject {
         globalMonitor = nil
         localMonitor = nil
         confirming = false
+        dispatchingMotion = false
         active = false
     }
     func check() throws {

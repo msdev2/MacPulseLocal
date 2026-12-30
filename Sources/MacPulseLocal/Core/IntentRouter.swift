@@ -258,6 +258,26 @@ final class IntentRouter {
                     return IntentResult(userMessage: "Preview: स्क्रीनशॉट clipboard पर कॉपी होगा। कोई बदलाव नहीं किया।", intent: nil)
                 }
                 return IntentResult(userMessage: try await integrations.captureScreenshotToClipboard(), intent: nil, completed: true)
+            case .scroll(let lines):
+                let ok = await MouseControl.scrollFrontmost(lines: lines)
+                return IntentResult(userMessage: ok ? (lines < 0 ? "नीचे scroll कर दिया है।" : "ऊपर scroll कर दिया है।") : "Accessibility permission enable करें।", intent: nil, completed: ok)
+            case .shortcut(let chord, let message):
+                let ok = await MouseControl.sendShortcut(chord)
+                return IntentResult(userMessage: ok ? message : "Accessibility permission enable करें।", intent: nil, completed: ok)
+            }
+        }
+        if let live = InstantCommands.parseLiveControl(input) {
+            guard AgentMode.selected != .dryRun && AgentMode.selected != .guide else {
+                return IntentResult(userMessage: "Preview: live Mac control। कोई बदलाव नहीं किया।", intent: nil)
+            }
+            switch live {
+            case .scroll(let lines):
+                let ok = await MouseControl.scrollFrontmost(lines: lines)
+                return IntentResult(userMessage: ok ? (lines < 0 ? "नीचे scroll कर दिया है।" : "ऊपर scroll कर दिया है।") : "Accessibility permission enable करें।", intent: nil, completed: ok)
+            case .shortcut(let chord, let message):
+                let ok = await MouseControl.sendShortcut(chord)
+                return IntentResult(userMessage: ok ? message : "Accessibility permission enable करें।", intent: nil, completed: ok)
+            default: break
             }
         }
         if let app = InstalledApps.explicitOpenApp(in: input, candidates: candidates) {

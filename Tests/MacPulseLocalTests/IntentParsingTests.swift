@@ -91,6 +91,18 @@ final class IntentParsingTests: XCTestCase {
         XCTAssertNil(InstantCommands.parse("screenshot review करो"))
     }
 
+    func testLiveControlCommandsCoverEnglishHinglishAndHindi() {
+        XCTAssertEqual(InstantCommands.parseLiveControl("scroll down"), .scroll(lines: -8))
+        XCTAssertEqual(InstantCommands.parseLiveControl("नीचे स्क्रॉल करो"), .scroll(lines: -8))
+        XCTAssertEqual(InstantCommands.parseLiveControl("upar scroll karo"), .scroll(lines: 8))
+        XCTAssertEqual(InstantCommands.parseLiveControl("new tab"), .shortcut(chord: "command+t", message: "New tab खोल दिया है।"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("नया टैब खोलो"), .shortcut(chord: "command+t", message: "New tab खोल दिया है।"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("refresh page"), .shortcut(chord: "command+r", message: "Page refresh कर दिया है।"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("स्पॉटलाइट खोलो"), .shortcut(chord: "command+space", message: "Spotlight खोल दिया है।"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("undo"), .shortcut(chord: "command+z", message: "Undo कर दिया है।"))
+        XCTAssertNil(InstantCommands.parseLiveControl("how do I scroll down?"))
+    }
+
     func testSpeakerVerifierDistinguishesVoicesAndRejectsSilence() {
         let sampleRate = 16000.0
         let duration = 2.0

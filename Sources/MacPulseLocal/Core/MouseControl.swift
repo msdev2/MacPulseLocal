@@ -13,7 +13,34 @@ struct MousePlan: Decodable {
 // Event construction adapted from Freefall's EventPoster.swift; see ThirdParty/Freefall/LICENSE.
 @MainActor
 enum MouseControl {
-    private static let source = CGEventSource(stateID: .privateState)
+    private static let source: CGEventSource? = {
+        let src = CGEventSource(stateID: .privateState)
+        src?.userData = AgentSession.eventTag
+        src?.localEventsSuppressionInterval = 0
+        return src
+    }()
+
+    /// kCGMouseEventWindowUnderMousePointer(ThatCanHandleThisEvent).
+    /// Adapted from Freefall EventPoster.swift so postToPid clicks route inside AppKit.
+    private static let windowUnderPointer = CGEventField(rawValue: 91)!
+    private static let windowThatCanHandle = CGEventField(rawValue: 92)!
+
+    private static func windowID(pid: pid_t, at point: CGPoint) -> CGWindowID? {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        var fallback: CGWindowID?
+        for w in info {
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid,
+                  (w[kCGWindowLayer as String] as? Int) == 0,
+                  let id = w[kCGWindowNumber as String] as? CGWindowID,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+            let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            if r.contains(point) { return id }
+            if fallback == nil { fallback = id }
+        }
+        return fallback
+    }
 
     private static func find(_ label: String, in root: AXUIElement) -> (AXUIElement, CGPoint)? {
         guard !label.isEmpty else { return nil }
@@ -52,10 +79,18 @@ enum MouseControl {
         return (element, CGPoint(x: p.x + s.width / 2, y: p.y + s.height / 2))
     }
 
-    private static func post(_ event: CGEvent?, pid: pid_t? = nil) {
+    private static func post(_ event: CGEvent?, pid: pid_t? = nil, at point: CGPoint? = nil) {
         guard let event else { return }
         event.setIntegerValueField(.eventSourceUserData, value: AgentSession.eventTag)
-        if let pid { event.postToPid(pid) } else { event.post(tap: .cghidEventTap) }
+        if let pid {
+            if let point, let wid = windowID(pid: pid, at: point) {
+                event.setIntegerValueField(windowUnderPointer, value: Int64(wid))
+                event.setIntegerValueField(windowThatCanHandle, value: Int64(wid))
+            }
+            event.postToPid(pid)
+        } else {
+            event.post(tap: .cghidEventTap)
+        }
     }
 
     static func moveDriveCursor(to point: CGPoint) {
@@ -64,10 +99,24 @@ enum MouseControl {
         post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
     }
 
+    static func sendShortcut(_ chord: String) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        return press(chord, pid: nil)
+    }
+
+    static func scrollFrontmost(lines: Int32) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let point = CGEvent(source: nil)?.location ?? .zero
+        let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0)
+        event?.location = point
+        post(event, pid: nil)
+        return true
+    }
+
     private static func mouse(_ type: CGEventType, _ point: CGPoint, _ button: CGMouseButton, count: Int64 = 1, pid: pid_t? = nil) {
         let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
         event?.setIntegerValueField(.mouseEventClickState, value: count)
-        post(event, pid: pid)
+        post(event, pid: pid, at: point)
     }
 
     private static func press(_ chord: String, pid: pid_t? = nil) -> Bool {
@@ -83,6 +132,7 @@ enum MouseControl {
             "escape": kVK_Escape, "up": kVK_UpArrow, "down": kVK_DownArrow, "left": kVK_LeftArrow, "right": kVK_RightArrow,
             "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4,
             "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
+            "[": kVK_ANSI_LeftBracket, "]": kVK_ANSI_RightBracket,
             "=": kVK_ANSI_Equal, "-": kVK_ANSI_Minus, "delete": kVK_Delete, "forwarddelete": kVK_ForwardDelete,
             "home": kVK_Home, "end": kVK_End, "pageup": kVK_PageUp, "pagedown": kVK_PageDown,
             "f1": kVK_F1, "f2": kVK_F2, "f3": kVK_F3, "f4": kVK_F4, "f5": kVK_F5, "f6": kVK_F6,

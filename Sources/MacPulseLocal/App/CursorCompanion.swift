@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-// A click-through companion. Coordinates passed in are Quartz screen coordinates.
+// Click-through spotlight ring that follows the real cursor during live desktop actions.
+// Coordinates passed in are Quartz screen coordinates.
 @MainActor
 final class CursorCompanion {
     static let shared = CursorCompanion()
@@ -32,15 +33,16 @@ final class CursorCompanion {
     func show(at point: CGPoint, caption: String) {
         generation = UUID()
         if marker == nil {
-            let panel = self.panel(size: NSSize(width: 76, height: 76))
-            panel.contentView = NSHostingView(rootView: CursorMarker())
+            let panel = self.panel(size: NSSize(width: 68, height: 68))
+            panel.contentView = NSHostingView(rootView: CursorHalo())
             marker = panel
         }
-        let captionPanel = panel(size: NSSize(width: 280, height: 38))
+        let captionPanel = panel(size: NSSize(width: 280, height: 34))
         captionPanel.contentView = NSHostingView(rootView:
-            Text(caption).font(.system(size: 13, weight: .semibold))
-                .lineLimit(1).padding(.horizontal, 12).padding(.vertical, 7)
-                .foregroundStyle(.white).background(Color.indigo, in: Capsule())
+            Text(caption).font(.system(size: 12, weight: .semibold))
+                .lineLimit(1).padding(.horizontal, 11).padding(.vertical, 6)
+                .foregroundStyle(.white).background(Color.indigo.opacity(0.92), in: Capsule())
+                .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         )
         label?.orderOut(nil)
@@ -53,12 +55,12 @@ final class CursorCompanion {
     private func move(to point: CGPoint) {
         lastPosition = point
         let p = screenPoint(point)
-        marker?.setFrameOrigin(NSPoint(x: p.x - 38, y: p.y - 38))
+        marker?.setFrameOrigin(NSPoint(x: p.x - 34, y: p.y - 34))
         guard let label else { return }
         let screen = NSScreen.screens.first { $0.frame.contains(p) } ?? NSScreen.main
         let bounds = screen?.visibleFrame ?? .zero
-        let x = min(max(p.x + 32, bounds.minX + 4), bounds.maxX - 284)
-        let y = min(max(p.y + 14, bounds.minY + 4), bounds.maxY - 42)
+        let x = min(max(p.x + 26, bounds.minX + 4), bounds.maxX - 284)
+        let y = min(max(p.y + 12, bounds.minY + 4), bounds.maxY - 38)
         label.setFrameOrigin(NSPoint(x: x, y: y))
     }
 
@@ -66,20 +68,23 @@ final class CursorCompanion {
         let pointer = CGEvent(source: nil)?.location ?? target
         let start = drive ? pointer : (lastPosition ?? pointer)
         show(at: start, caption: caption)
+        if drive { AgentSession.shared.dispatchingMotion = true }
+        defer { if drive { AgentSession.shared.dispatchingMotion = false } }
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             move(to: target)
             if drive { MouseControl.moveDriveCursor(to: target) }
             return
         }
-        for step in 1...28 {
+        let steps = 22
+        for step in 1...steps {
             if Task.isCancelled { return }
-            let t = Double(step) / 28
+            let t = Double(step) / Double(steps)
             let eased = t * t * (3 - 2 * t)
             let point = CGPoint(x: start.x + (target.x - start.x) * eased,
                                 y: start.y + (target.y - start.y) * eased)
             move(to: point)
             if drive { MouseControl.moveDriveCursor(to: point) }
-            try? await Task.sleep(for: .milliseconds(16))
+            try? await Task.sleep(for: .milliseconds(12))
         }
     }
 
@@ -93,7 +98,7 @@ final class CursorCompanion {
     func finish() {
         let id = generation
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1800))
+            try? await Task.sleep(for: .milliseconds(1200))
             if generation == id { hide() }
         }
     }
@@ -113,38 +118,21 @@ final class CursorCompanion {
     }
 }
 
-private struct CursorMarker: View {
+// Halo spotlight ring centered on the real cursor — never draws a duplicate arrow.
+private struct CursorHalo: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
             let phase = reduceMotion ? 0.5 : timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
             ZStack {
-                Circle().fill(.indigo.opacity(0.22)).frame(width: 44, height: 44)
-                Circle().stroke(.cyan, lineWidth: 3).frame(width: 44, height: 44)
+                Circle().fill(.indigo.opacity(0.14)).frame(width: 34, height: 34)
+                Circle().stroke(.cyan.opacity(0.9), lineWidth: 2.5).frame(width: 34, height: 34)
                 Circle().stroke(.indigo.opacity(1 - phase), lineWidth: 2)
-                    .frame(width: 44 + 30 * phase, height: 44 + 30 * phase)
-                CursorArrow().fill(Color.indigo)
-                    .overlay(CursorArrow().stroke(.white, lineWidth: 1.5))
-                    .frame(width: 20, height: 26).offset(x: 3, y: 4)
-                    .shadow(color: .black.opacity(0.3), radius: 3)
+                    .frame(width: 34 + 28 * phase, height: 34 + 28 * phase)
+                Circle().fill(.cyan).frame(width: 6, height: 6)
             }
         }
-        .frame(width: 76, height: 76)
+        .frame(width: 68, height: 68)
         .accessibilityHidden(true)
-    }
-}
-
-private struct CursorArrow: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path { p in
-            p.move(to: .zero)
-            p.addLine(to: CGPoint(x: rect.width, y: rect.height * 0.64))
-            p.addLine(to: CGPoint(x: rect.width * 0.58, y: rect.height * 0.68))
-            p.addLine(to: CGPoint(x: rect.width * 0.74, y: rect.height))
-            p.addLine(to: CGPoint(x: rect.width * 0.47, y: rect.height))
-            p.addLine(to: CGPoint(x: rect.width * 0.30, y: rect.height * 0.73))
-            p.addLine(to: CGPoint(x: 0, y: rect.height * 0.90))
-            p.closeSubpath()
-        }
     }
 }

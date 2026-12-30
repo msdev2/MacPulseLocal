@@ -120,6 +120,10 @@ final class AppEnvironment: ObservableObject {
             UserDefaults.standard.set(ReplyVoice.piperFast, forKey: "speechVoice")
             UserDefaults.standard.set(true, forKey: "fastReplyVoiceMigration")
         }
+        if !UserDefaults.standard.bool(forKey: "liveDriveModeMigration") && UserDefaults.standard.bool(forKey: "allowAgentDrive") {
+            UserDefaults.standard.set(AgentMode.drive.rawValue, forKey: "agentMode")
+            UserDefaults.standard.set(true, forKey: "liveDriveModeMigration")
+        }
         LocalMCPServer.shared.configure(router: intentRouter, integrations: integrations)
         reminders.start()
         reminders.onNudge = { [weak self] text in self?.floatingPanel.showNudge(text) }
@@ -209,12 +213,9 @@ final class AppEnvironment: ObservableObject {
         handlingVoice = true
         updatePlaybackSuppression()
         beginThinking()
-        let cursor = CursorCompanion.shared
-        cursor.show(at: CGEvent(source: nil)?.location ?? .zero, caption: "आवाज़ समझ रहा हूँ…")
         statusMessage = "Voice command samajh raha hoon…"
         voiceTask = Task { @MainActor in
             defer {
-                cursor.finish()
                 handlingVoice = false
                 endThinking()
                 updatePlaybackSuppression()

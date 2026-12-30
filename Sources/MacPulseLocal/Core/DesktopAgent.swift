@@ -245,7 +245,19 @@ final class DesktopAgent {
         guard session.begin(mode) else { return "एक desktop task पहले से चल रहा है।" }
         let cursor = CursorCompanion.shared
         defer { session.end(); cursor.finish() }
-        var target = explicitTarget ?? NSWorkspace.shared.frontmostApplication
+        var target = explicitTarget
+        if target == nil {
+            let lowered = request.lowercased()
+            let running = NSWorkspace.shared.runningApplications.filter {
+                $0.activationPolicy == .regular && !$0.isTerminated
+                    && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+            }
+            target = running.first { app in
+                guard let name = app.localizedName?.lowercased(), name.count >= 3 else { return false }
+                return lowered.contains(name)
+            }
+        }
+        if target == nil { target = NSWorkspace.shared.frontmostApplication }
         if target?.processIdentifier == ProcessInfo.processInfo.processIdentifier { target = lastExternalApp }
         guard var app = target, !app.isTerminated else { return "जिस ऐप पर काम करना है उसे सामने लाकर फिर बताइए।" }
         if mode == .drive { app.activate(); try await Task.sleep(for: .milliseconds(400)) }
@@ -323,10 +335,11 @@ final class DesktopAgent {
                 guard let x, let y, (0...1000).contains(x), (0...1000).contains(y) else { return nil }
                 return CGPoint(x: bounds.minX + bounds.width * x / 1000, y: bounds.minY + bounds.height * y / 1000)
             }
-            let start = step.elementID.flatMap { controls.center(id: $0) } ?? point(step.x, step.y) ?? CGPoint(x: bounds.midX, y: bounds.midY)
+            let elementCenter = step.elementID.flatMap { controls.center(id: $0) }
+            let start = elementCenter ?? point(step.x, step.y) ?? CGPoint(x: bounds.midX, y: bounds.midY)
             let end = point(step.x2, step.y2)
             let pointerActions = ["move", "click", "double_click", "right_click", "drag", "copy_region", "point"]
-            if pointerActions.contains(step.action) && point(step.x, step.y) == nil { throw OllamaError.invalidResponse }
+            if pointerActions.contains(step.action) && elementCenter == nil && point(step.x, step.y) == nil { throw OllamaError.invalidResponse }
             await cursor.travel(to: start, caption: reason, drive: mode == .drive)
             try session.check()
             if mode == .dryRun { return "Dry run: \(reason)। कोई action नहीं किया।" }
