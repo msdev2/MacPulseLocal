@@ -72,11 +72,11 @@ struct SettingsView: View {
     @AppStorage("autoMicSensitivity") private var autoMicSensitivity = true
     @AppStorage("speechModel") private var speechModel = SpeechModelManager.mlxModelID
     @AppStorage("voiceMatchMode") private var voiceMatchMode = VoiceMatchMode.all.rawValue
-    @AppStorage("voiceMatchThreshold") private var voiceMatchThreshold = 0.78
+    @AppStorage("voiceMatchThreshold") private var voiceMatchThreshold = 0.80
     @State private var speakerName = SpeakerVerifier.shared.profile?.name ?? "My Voice"
     @ObservedObject private var speaker = SpeakerVerifier.shared
     @AppStorage("visionModel") private var visionModel = "qwen2.5vl:7b"
-    @AppStorage("intentModel") private var intentModel = "qwen2.5:1.5b"
+    @AppStorage("intentModel") private var intentModel = "qwen2.5vl:7b"
     @AppStorage("agentMode") private var agentMode = AgentMode.background.rawValue
     @AppStorage("allowAgentDrive") private var allowDrive = false
     @ObservedObject private var agent = AgentSession.shared
@@ -243,7 +243,15 @@ struct SettingsView: View {
                             speakerSetup = true
                         }
                     }
-                if speaker.profile == nil {
+                if let profile = speaker.profile {
+                    if voiceMatchMode == VoiceMatchMode.enrolled.rawValue {
+                        Label("Active — सिर्फ '\(profile.name)' की आवाज़ स्वीकार होगी।", systemImage: "checkmark.shield.fill")
+                            .font(.caption).foregroundStyle(.green)
+                    } else {
+                        Label("सभी voices (YouTube / system / अन्य) स्वीकार हो रही हैं।", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                } else {
                     Text("Voice profile नहीं है। अभी सभी voices स्वीकार होंगी। सिर्फ अपनी voice के लिए पहले enroll करें।")
                         .font(.caption).foregroundStyle(.secondary)
                 }

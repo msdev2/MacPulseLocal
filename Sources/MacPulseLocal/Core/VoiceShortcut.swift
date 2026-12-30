@@ -42,7 +42,7 @@ final class VoiceShortcut: ObservableObject {
     private var noiseFloor: Double = -80
     @Published private(set) var effectiveThreshold: Double = -42
     let silenceDelay: TimeInterval = 1.1
-    let maxSegmentDuration: TimeInterval = 25
+    let maxSegmentDuration: TimeInterval = 15
     var onTranscript: ((String, String?) -> Void)?
     var onStatus: ((String) -> Void)?
     var onRewrite: (() -> Void)?
@@ -232,8 +232,13 @@ final class VoiceShortcut: ObservableObject {
             noiseFloor = 0.95 * noiseFloor + 0.05 * avg
         }
         let threshold = UserDefaults.standard.object(forKey: "autoMicSensitivity") as? Bool ?? true
-            ? min(manualThreshold, max(-75, noiseFloor + 12)) : manualThreshold
+            ? min(manualThreshold, max(-44, noiseFloor + 16)) : manualThreshold
         effectiveThreshold = threshold
+        // While speech is active, require ongoing audio to stay reasonably close to the
+        // speaker's near-field level so quieter distant voices don't block the pause timer.
+        let endGate = firstSpeech == nil
+            ? threshold
+            : min(-36, max(threshold, min(-22, maxLevelInSegment) - 16))
         let elapsed = now.timeIntervalSince(segmentStart)
         if elapsed >= 2.0 && (!bufferReady || maxLevelInSegment <= -100) {
             if !micSilentWarning {
@@ -249,10 +254,10 @@ final class VoiceShortcut: ObservableObject {
             lastLevelLog = now
             voiceLog.info("Meter: avg=\(avg, format: .fixed(precision: 1))dB peak=\(peak, format: .fixed(precision: 1))dB threshold=\(threshold, format: .fixed(precision: 1))dB speech=\(self.firstSpeech != nil)")
         }
-        if avg > threshold {
+        if avg > endGate {
             consecutiveSpeechFrames += 1
             // Require at least 2 consecutive frames (~0.2s) so brief clicks/noise spikes
-            // do not keep resetting the 3-second silence timer indefinitely.
+            // do not keep resetting the silence timer indefinitely.
             if consecutiveSpeechFrames >= 2 {
                 if firstSpeech == nil {
                     firstSpeech = now
@@ -430,8 +435,10 @@ final class VoiceShortcut: ObservableObject {
             let verification = SpeakerVerifier.shared.verify(audioURL: audio)
             guard id == sessionID else { return }
             guard verification.accepted else {
+                let pct = Int((verification.score * 100).rounded())
+                let req = Int((SpeakerVerifier.shared.threshold * 100).rounded())
                 voiceLog.info("Speaker rejected: score=\(verification.score, format: .fixed(precision: 2)) reason=\(verification.reason ?? "", privacy: .public)")
-                onStatus?("Doosri awaaz detect hui — command ignore kiya.")
+                onStatus?("Doosri awaaz detect hui (\(pct)% < \(req)%) — command ignore kiya.")
                 return
             }
             let outcome = await transcribe(audio)

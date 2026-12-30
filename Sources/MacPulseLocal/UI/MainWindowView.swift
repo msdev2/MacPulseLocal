@@ -49,6 +49,7 @@ struct MainWindowView: View {
         switch id {
         case "models": "Manage local models and disk usage."
         case "reminders": "Configure voice announcements and reminders."
+        case "explain": "Visual guide, examples, and everything you can do with MacPulse Local."
         case "settings": "Manage permissions, voice and shortcuts."
         default: nil
         }
@@ -106,6 +107,7 @@ struct MainWindowView: View {
         case "screen": .purple
         case "models": .indigo
         case "reminders": .orange
+        case "explain": .indigo
         case "settings": .teal
         default: .indigo
         }

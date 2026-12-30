@@ -63,7 +63,7 @@ final class SpeakerVerifier: ObservableObject {
 
     var threshold: Double {
         let stored = UserDefaults.standard.object(forKey: "voiceMatchThreshold") as? Double
-        return stored ?? 0.78
+        return stored ?? 0.80
     }
 
     func load() {
@@ -172,6 +172,7 @@ final class SpeakerVerifier: ObservableObject {
                     return
                 }
                 guard save(extracted) else { return }
+                UserDefaults.standard.set(VoiceMatchMode.enrolled.rawValue, forKey: "voiceMatchMode")
                 lastScore = nil
                 lastDecision = ""
                 enrollmentStatus = "Voice profile '\(extracted.name)' save हो गया है।"

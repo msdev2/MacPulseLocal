@@ -32,8 +32,11 @@ final class WallpaperService {
     private var running = false
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 25
-        config.httpAdditionalHeaders = ["User-Agent": "MacPulseLocal/1.0 (desktop wallpaper selector)"]
+        config.timeoutIntervalForRequest = 20
+        config.httpAdditionalHeaders = [
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            "Accept-Language": "en-US,en;q=0.9"
+        ]
         return URLSession(configuration: config, delegate: WallpaperRedirectGuard(), delegateQueue: nil)
     }()
 
@@ -93,9 +96,9 @@ final class WallpaperService {
         if let local = await Task.detached(priority: .utility, operation: { Self.localImage(for: query) }).value,
            let bytes = try? Data(contentsOf: local, options: .mappedIfSafe), imageScore(bytes) != nil {
             data = bytes
-        } else if let bytes = await googleImage(for: searchTerm) {
-            data = bytes
         } else if let bytes = await bingImage(for: searchTerm) {
+            data = bytes
+        } else if let bytes = await googleImage(for: searchTerm) {
             data = bytes
         } else {
             var candidates: [WallpaperCandidate] = []
@@ -110,7 +113,14 @@ final class WallpaperService {
                     break
                 }
             }
-            guard let found else { return "“\(query)” का सही wallpaper नहीं मिला। कोई बदलाव नहीं किया।" }
+            guard let found else {
+                if let fallbackSearch = try? endpoint("https://www.google.com/search", [
+                    .init(name: "udm", value: "2"), .init(name: "q", value: searchTerm + " desktop wallpaper 4k")
+                ]) {
+                    _ = NSWorkspace.shared.open(fallbackSearch)
+                }
+                return "“\(query)” का wallpaper auto-download नहीं हो सका — Google Images खोल दिया है।"
+            }
             data = found
         }
         try Task.checkCancellation()
@@ -216,7 +226,7 @@ final class WallpaperService {
 
     private func googleImage(for query: String) async -> Data? {
         guard let search = try? endpoint("https://www.google.com/search", [
-            .init(name: "udm", value: "2"), .init(name: "q", value: query + " desktop wallpaper")]),
+            .init(name: "udm", value: "2"), .init(name: "q", value: query + " desktop wallpaper 4k")]),
               let htmlData = try? await fetch(search, limit: 8_000_000),
               var html = String(data: htmlData, encoding: .utf8) else { return nil }
         html = html.replacingOccurrences(of: #"\/"#, with: "/")
@@ -225,7 +235,9 @@ final class WallpaperService {
             .replacingOccurrences(of: "&amp;", with: "&")
         guard let regex = try? NSRegularExpression(pattern: #"https://[^"'\s<>\\\]]+?\.(?:jpg|jpeg|png|webp)(?:\?[^"'\s<>\\\]]*)?"#, options: .caseInsensitive) else { return nil }
         let range = NSRange(html.startIndex..., in: html)
-        var urls: [URL] = []
+        let queryWords = query.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count >= 3 }
+        var matched: [URL] = []
+        var fallback: [URL] = []
         var seen = Set<String>()
         for match in regex.matches(in: html, range: range) {
             guard let r = Range(match.range, in: html), let url = URL(string: String(html[r])),
@@ -234,10 +246,16 @@ final class WallpaperService {
                   !host.hasSuffix(".local"), !host.hasSuffix(".internal"),
                   !host.contains("google."), !host.hasSuffix(".gstatic.com"),
                   !host.hasSuffix(".googleusercontent.com"), seen.insert(url.absoluteString).inserted else { continue }
-            guard Self.normalized(url.absoluteString).contains(Self.normalized(query)) else { continue }
-            urls.append(url)
-            if urls.count == 8 { break }
+            let lowerURL = url.absoluteString.lowercased()
+            if !queryWords.isEmpty && queryWords.contains(where: { lowerURL.contains($0) }) {
+                matched.append(url)
+            } else if fallback.count < 8 {
+                fallback.append(url)
+            }
+            if matched.count == 10 { break }
         }
+        let urls = matched.isEmpty ? fallback : Array(matched.prefix(10))
+        guard !urls.isEmpty else { return nil }
         let results = await withTaskGroup(of: (Int, Data?).self, returning: [(Int, Data)].self) { group in
             for (index, url) in urls.enumerated() {
                 group.addTask { [self] in (index, try? await fetch(url, limit: 40_000_000)) }
@@ -248,8 +266,9 @@ final class WallpaperService {
         }
         return results.compactMap { index, bytes -> (Double, Data)? in
             guard let score = imageScore(bytes) else { return nil }
-            let relevance = Self.normalized(urls[index].absoluteString).contains(Self.normalized(query)) ? 3.0 : 0
-            return (score + relevance - Double(index) * 0.15, bytes)
+            let lowerURL = urls[index].absoluteString.lowercased()
+            let hits = Double(queryWords.filter { lowerURL.contains($0) }.count)
+            return (score + hits * 1.5 - Double(index) * 0.15, bytes)
         }.max(by: { $0.0 < $1.0 })?.1
     }
 
@@ -277,15 +296,11 @@ final class WallpaperService {
             let description = ((item["t"] as? String ?? "") + " " +
                 (item["desc"] as? String ?? "") + " " + address).lowercased()
             let hits = queryWords.filter { description.contains($0) }.count
-            let names = queryWords.filter { $0.count >= 3 && !$0.allSatisfy(\.isNumber) }
-            let numbers = queryWords.filter { $0.allSatisfy(\.isNumber) }
-            guard hits > 0, names.isEmpty || names.contains(where: { description.contains($0) }),
-                  numbers.allSatisfy({ description.contains($0) }) else { continue }
             let relevance = Double(hits) / Double(max(queryWords.count, 1))
             entries.append((url, relevance * 5 - Double(entries.count) * 0.08))
-            if entries.count == 10 { break }
+            if entries.count == 12 { break }
         }
-        let ranked = entries.sorted { $0.1 > $1.1 }.prefix(5)
+        let ranked = entries.sorted { $0.1 > $1.1 }.prefix(8)
         return await withTaskGroup(of: (Double, Data?).self, returning: Data?.self) { group in
             for (url, relevance) in ranked {
                 group.addTask { [self] in

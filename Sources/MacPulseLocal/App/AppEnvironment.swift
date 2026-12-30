@@ -23,6 +23,7 @@ final class AppEnvironment: ObservableObject {
     @Published var previewImage: Data?
     @Published var latestReply: ChatMessage?
     @Published var latestVoiceTranscript: ChatMessage?
+    @Published var quickSuggestions: [String] = []
     @Published private(set) var chatCancelID = UUID()
     @Published var selectedSection = "dashboard"
     var openDashboard: (() -> Void)?
@@ -37,11 +38,10 @@ final class AppEnvironment: ObservableObject {
     @Published var pendingScreenImage: NSImage?
 
     private var fallbackWorkspace: NSWindow?
-    func sendToScreenAI(_ image: NSImage) {
-        pendingScreenImage = image
-        navigate(to: "screen")
+    func openSection(_ section: String) {
+        navigate(to: section)
         NSApp.activate(ignoringOtherApps: true)
-        if let openWorkspace { openWorkspace("screen") }
+        if let openWorkspace { openWorkspace(section) }
         else {
             if fallbackWorkspace == nil {
                 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
@@ -55,6 +55,11 @@ final class AppEnvironment: ObservableObject {
             }
             fallbackWorkspace?.makeKeyAndOrderFront(nil)
         }
+    }
+
+    func sendToScreenAI(_ image: NSImage) {
+        pendingScreenImage = image
+        openSection("screen")
     }
 
     func editScreenshot(_ image: NSImage, apply: ((NSImage) -> Void)? = nil) {
@@ -119,6 +124,10 @@ final class AppEnvironment: ObservableObject {
         if !UserDefaults.standard.bool(forKey: "fastReplyVoiceMigration") && ReplyVoice.hasPiper() {
             UserDefaults.standard.set(ReplyVoice.piperFast, forKey: "speechVoice")
             UserDefaults.standard.set(true, forKey: "fastReplyVoiceMigration")
+        }
+        if !UserDefaults.standard.bool(forKey: "liveDriveModeMigration") && UserDefaults.standard.bool(forKey: "allowAgentDrive") {
+            UserDefaults.standard.set(AgentMode.drive.rawValue, forKey: "agentMode")
+            UserDefaults.standard.set(true, forKey: "liveDriveModeMigration")
         }
         LocalMCPServer.shared.configure(router: intentRouter, integrations: integrations)
         reminders.start()
@@ -209,12 +218,9 @@ final class AppEnvironment: ObservableObject {
         handlingVoice = true
         updatePlaybackSuppression()
         beginThinking()
-        let cursor = CursorCompanion.shared
-        cursor.show(at: CGEvent(source: nil)?.location ?? .zero, caption: "आवाज़ समझ रहा हूँ…")
         statusMessage = "Voice command samajh raha hoon…"
         voiceTask = Task { @MainActor in
             defer {
-                cursor.finish()
                 handlingVoice = false
                 endThinking()
                 updatePlaybackSuppression()
@@ -243,6 +249,7 @@ final class AppEnvironment: ObservableObject {
                         let reply = OllamaClient.hindiEnglishText(result.userMessage)
                             ? result.userMessage
                             : "Reply में दूसरी language आ गई। कृपया फिर से पूछें।"
+                        self.quickSuggestions = result.suggestions
                         self.publish(reply, image: result.imageData)
                         if result.imageData == nil { self.voiceOutput.speak(reply) }
                     }

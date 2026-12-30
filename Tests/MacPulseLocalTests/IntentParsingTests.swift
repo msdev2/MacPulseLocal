@@ -91,6 +91,52 @@ final class IntentParsingTests: XCTestCase {
         XCTAssertNil(InstantCommands.parse("screenshot review करो"))
     }
 
+    func testLiveControlCommandsCoverEnglishHinglishAndHindi() {
+        XCTAssertEqual(InstantCommands.parseLiveControl("scroll down"), .scroll(lines: -8))
+        XCTAssertEqual(InstantCommands.parseLiveControl("नीचे स्क्रॉल करो"), .scroll(lines: -8))
+        XCTAssertEqual(InstantCommands.parseLiveControl("upar scroll karo"), .scroll(lines: 8))
+        XCTAssertEqual(InstantCommands.parseLiveControl("new tab"), .shortcut(chord: "command+t", message: "New tab खोल दिया है।"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("नया टैब खोलो"), .shortcut(chord: "command+t", message: "New tab खोल दिया है।"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("refresh page"), .shortcut(chord: "command+r", message: "Page refresh कर दिया है।"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("स्पॉटलाइट खोलो"), .shortcut(chord: "command+space", message: "Spotlight खोल दिया है।"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("undo"), .shortcut(chord: "command+z", message: "Undo कर दिया है।"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("open mac clear"), .macpulse(action: "mac_clear"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("मैक क्लियर खोलो"), .macpulse(action: "mac_clear"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("open screen ai"), .macpulse(action: "screen_ai"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("edit screenshot"), .macpulse(action: "screenshot_edit"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("open rewrite"), .macpulse(action: "rewrite"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("open clipboard"), .macpulse(action: "clipboard"))
+        XCTAssertNil(InstantCommands.parseLiveControl("how do I scroll down?"))
+    }
+
+    func testMultiTurnFollowUpDetectionAndCancel() {
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("change desktop wallpaper")?.kind, .wallpaper)
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("wallpaper बदलो")?.kind, .wallpaper)
+        XCTAssertNil(IntentRouter.detectIncompleteFollowUp("set space wallpaper"))
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("need to post something in facebook")?.kind, .socialPost(platform: "Facebook"))
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("facebook par post karna hai")?.kind, .socialPost(platform: "Facebook"))
+        XCTAssertNil(IntentRouter.detectIncompleteFollowUp("post trending topic from youtube on facebook"))
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("open browser")?.kind, .openBrowser)
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("ब्राउज़र खोलो")?.kind, .openBrowser)
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("open website")?.kind, .openWebsite)
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("open app")?.kind, .openApp)
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("close app")?.kind, .closeApp)
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("uninstall app")?.kind, .uninstallApp)
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("search")?.kind, .search)
+        XCTAssertTrue(IntentRouter.isCancelPhrase("cancel"))
+        XCTAssertTrue(IntentRouter.isCancelPhrase("छोड़ो"))
+        XCTAssertFalse(IntentRouter.isCancelPhrase("avengers"))
+    }
+
+    @MainActor
+    func testMacPulseToolsResolveStandardFolders() {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        XCTAssertEqual(MacPulseTools.resolveFolder("Downloads")?.path, home + "/Downloads")
+        XCTAssertEqual(MacPulseTools.resolveFolder("Desktop folder")?.path, home + "/Desktop")
+        XCTAssertEqual(MacPulseTools.resolveFolder("डॉक्यूमेंट")?.path, home + "/Documents")
+        XCTAssertNil(MacPulseTools.resolveFolder("somewhere vague"))
+    }
+
     func testSpeakerVerifierDistinguishesVoicesAndRejectsSilence() {
         let sampleRate = 16000.0
         let duration = 2.0

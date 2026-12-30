@@ -130,6 +130,23 @@ final class SpeechModelManager: ObservableObject {
             }
             defaults.set(true, forKey: "speakerModeMigration")
         }
+        // Fix existing installs where voiceMatchMode was already saved as "all" despite an enrolled profile.
+        if !defaults.bool(forKey: "enrolledVoiceFixMigration") {
+            let profile = appSupportRoot.appending(path: "voice-profile.json")
+            if FileManager.default.fileExists(atPath: profile.path) {
+                defaults.set(VoiceMatchMode.enrolled.rawValue, forKey: "voiceMatchMode")
+            }
+            defaults.set(true, forKey: "enrolledVoiceFixMigration")
+        }
+        // Upgrade tiny 1.5B router default to the selected stronger model so multi-step commands don't loop.
+        if !defaults.bool(forKey: "strongRouterModelMigration") {
+            let current = defaults.string(forKey: "intentModel")
+            let selected = defaults.string(forKey: "ollamaModel")
+            if current == nil || current == "qwen2.5:1.5b" {
+                defaults.set(selected ?? "qwen2.5vl:7b", forKey: "intentModel")
+            }
+            defaults.set(true, forKey: "strongRouterModelMigration")
+        }
         if !defaults.bool(forKey: "mlxTurboUpgradeApplied") && hasMLXTurbo() {
             defaults.set(mlxModelID, forKey: "speechModel")
             defaults.set(true, forKey: "mlxTurboUpgradeApplied")

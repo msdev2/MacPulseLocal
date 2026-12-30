@@ -15,6 +15,10 @@ cp Resources/speech_worker.py "$APP/Contents/Resources/speech_worker.py"
 cp Resources/studio_voice.py "$APP/Contents/Resources/studio_voice.py"
 cp Resources/piper_voice.py "$APP/Contents/Resources/piper_voice.py"
 cp Resources/download_whisper.py "$APP/Contents/Resources/download_whisper.py"
+if [ -d Resources/Explain ]; then
+    mkdir -p "$APP/Contents/Resources/Explain"
+    cp Resources/Explain/*.png "$APP/Contents/Resources/Explain/" 2>/dev/null || true
+fi
 chmod +x "$APP/Contents/MacOS/MacPulseLocal"
 SIGNING_ID=$(security find-identity -v -p codesigning | awk '/"Apple Development:/ { print $2; exit }')
 if [ -z "$SIGNING_ID" ]; then

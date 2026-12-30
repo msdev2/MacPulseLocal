@@ -17,6 +17,7 @@ struct FloatingWidgetView: View {
     @State private var request: Task<Void, Never>?
     @State private var receivedReply: UUID?
     @State private var receivedVoice: UUID?
+    @State private var copiedAll = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,6 +31,18 @@ struct FloatingWidgetView: View {
                     Text("Local AI · Hinglish").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if !messages.isEmpty {
+                    Button { copyAllChat() } label: {
+                        Label(copiedAll ? "Copied" : "Copy all", systemImage: copiedAll ? "checkmark" : "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.secondary.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .pointerCursor()
+                    .help("Copy entire conversation to clipboard")
+                }
                 Button { close() } label: { Image(systemName: "xmark.circle.fill").font(.title3) }
                     .buttonStyle(.plain).pointerCursor()
             }
@@ -82,6 +95,18 @@ struct FloatingWidgetView: View {
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 VoiceLivePreview(voice: environment.voice, isThinking: environment.isThinking)
+                if !environment.statusMessage.isEmpty && environment.statusMessage != "Ready" && !environment.voice.isProcessing {
+                    Text(environment.statusMessage)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(
+                            environment.statusMessage.contains("error") || environment.statusMessage.contains("fail") || environment.statusMessage.contains("silent")
+                                ? Color.red
+                                : (environment.statusMessage.contains("Doosri awaaz") || environment.statusMessage.contains("muted")
+                                    ? Color.orange
+                                    : Color.secondary)
+                        )
+                        .lineLimit(2)
+                }
                 CameraControls(camera: environment.camera)
                 if !attachments.isEmpty {
                     ScrollView(.horizontal) {
@@ -98,6 +123,27 @@ struct FloatingWidgetView: View {
                     }
                 }
                 if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red) }
+                if !environment.quickSuggestions.isEmpty && !busy {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(environment.quickSuggestions, id: \.self) { suggestion in
+                                Button {
+                                    draft = suggestion
+                                    send()
+                                } label: {
+                                    Text(suggestion)
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .foregroundStyle(Color.indigo)
+                                        .background(Color.indigo.opacity(0.12), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .pointerCursor()
+                            }
+                        }
+                    }
+                }
                 HStack(alignment: .bottom, spacing: 10) {
                     Button { importing = true } label: { Image(systemName: "paperclip").font(.title3) }
                         .buttonStyle(.plain).pointerCursor().help("Attach image, PDF or text")
@@ -161,8 +207,24 @@ struct FloatingWidgetView: View {
         preview = environment.previewImage
     }
 
+    private func copyAllChat() {
+        let transcript = messages.map { msg in
+            let speaker = msg.role == "user" ? "You" : "MacPulse"
+            return "\(speaker): \(msg.content)"
+        }.joined(separator: "\n\n")
+        guard !transcript.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(transcript, forType: .string)
+        copiedAll = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.6))
+            copiedAll = false
+        }
+    }
+
     private func receiveVoice() {
         guard let message = environment.latestVoiceTranscript else { return }
+        error = ""
         if let index = messages.firstIndex(where: { $0.id == message.id }) {
             messages[index] = message
         } else {
@@ -187,7 +249,7 @@ struct FloatingWidgetView: View {
         let prior = context
         let userMessage = ChatMessage(role: "user", content: content, images: images.isEmpty ? nil : images)
         messages.append(ChatMessage(role: "user", content: display.isEmpty ? "Attachment" : display))
-        draft = ""; attachments = []; error = ""; preview = nil; busy = true
+        draft = ""; attachments = []; error = ""; preview = nil; busy = true; environment.quickSuggestions = []
         request = Task { @MainActor in
             environment.beginThinking()
             defer { busy = false; environment.endThinking() }
@@ -201,6 +263,7 @@ struct FloatingWidgetView: View {
                         context += [userMessage, reply]
                     } else {
                     let result = try await environment.intentRouter.route(text, history: prior, onUpdate: { streaming = $0 })
+                    environment.quickSuggestions = result.suggestions
                     let reply = ChatMessage(role: "assistant", content: result.userMessage)
                     messages.append(reply)
                     context += [userMessage, reply]
