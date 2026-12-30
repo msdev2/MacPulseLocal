@@ -17,6 +17,7 @@ struct FloatingWidgetView: View {
     @State private var request: Task<Void, Never>?
     @State private var receivedReply: UUID?
     @State private var receivedVoice: UUID?
+    @State private var copiedAll = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,6 +31,18 @@ struct FloatingWidgetView: View {
                     Text("Local AI · Hinglish").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if !messages.isEmpty {
+                    Button { copyAllChat() } label: {
+                        Label(copiedAll ? "Copied" : "Copy all", systemImage: copiedAll ? "checkmark" : "doc.on.doc")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.secondary.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .pointerCursor()
+                    .help("Copy entire conversation to clipboard")
+                }
                 Button { close() } label: { Image(systemName: "xmark.circle.fill").font(.title3) }
                     .buttonStyle(.plain).pointerCursor()
             }
@@ -194,8 +207,24 @@ struct FloatingWidgetView: View {
         preview = environment.previewImage
     }
 
+    private func copyAllChat() {
+        let transcript = messages.map { msg in
+            let speaker = msg.role == "user" ? "You" : "MacPulse"
+            return "\(speaker): \(msg.content)"
+        }.joined(separator: "\n\n")
+        guard !transcript.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(transcript, forType: .string)
+        copiedAll = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.6))
+            copiedAll = false
+        }
+    }
+
     private func receiveVoice() {
         guard let message = environment.latestVoiceTranscript else { return }
+        error = ""
         if let index = messages.firstIndex(where: { $0.id == message.id }) {
             messages[index] = message
         } else {
