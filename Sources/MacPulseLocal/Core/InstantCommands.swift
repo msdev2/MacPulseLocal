@@ -6,6 +6,7 @@ enum InstantCommand: Equatable {
     case screenshot
     case scroll(lines: Int32)
     case shortcut(chord: String, message: String)
+    case macpulse(action: String)
 }
 
 /// Freefall-style deterministic command parser executed before any LLM call.
@@ -269,6 +270,24 @@ enum InstantCommands {
              .shortcut(chord: "command+]", message: "Forward चले गए हैं।")),
             (["switch app", "next app", "ऐप बदलो"],
              .shortcut(chord: "command+tab", message: "App switch कर दिया है।")),
+            (["open mac clear", "mac clear", "mac clear kholo", "storage cleaner", "open storage cleaner", "मैक क्लियर खोलो"],
+             .macpulse(action: "mac_clear")),
+            (["open screen ai", "screen ai", "screen ai kholo", "स्क्रीन एआई खोलो"],
+             .macpulse(action: "screen_ai")),
+            (["edit screenshot", "screenshot edit", "screenshot editor", "open screenshot editor", "स्क्रीनशॉट एडिट करो"],
+             .macpulse(action: "screenshot_edit")),
+            (["area screenshot", "capture area", "area capture", "एरिया स्क्रीनशॉट"],
+             .macpulse(action: "area_screenshot")),
+            (["open rewrite", "rewrite text", "rewrite selection", "rewrite", "रीराइट करो", "टेक्स्ट रीराइट करो"],
+             .macpulse(action: "rewrite")),
+            (["open clipboard", "clipboard history", "show clipboard", "क्लिपबोर्ड खोलो"],
+             .macpulse(action: "clipboard")),
+            (["open reminders", "show reminders", "reminders kholo", "रिमाइंडर खोलो"],
+             .macpulse(action: "reminders")),
+            (["open models", "local models", "models kholo", "लोकल मॉडल खोलो"],
+             .macpulse(action: "models")),
+            (["open dashboard", "dashboard kholo", "डैशबोर्ड खोलो"],
+             .macpulse(action: "dashboard")),
         ]
         for (phrases, command) in rules {
             if phrases.contains(where: { s == $0 || s == $0 + " करो" || s == $0 + " karo" }) {

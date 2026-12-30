@@ -37,11 +37,10 @@ final class AppEnvironment: ObservableObject {
     @Published var pendingScreenImage: NSImage?
 
     private var fallbackWorkspace: NSWindow?
-    func sendToScreenAI(_ image: NSImage) {
-        pendingScreenImage = image
-        navigate(to: "screen")
+    func openSection(_ section: String) {
+        navigate(to: section)
         NSApp.activate(ignoringOtherApps: true)
-        if let openWorkspace { openWorkspace("screen") }
+        if let openWorkspace { openWorkspace(section) }
         else {
             if fallbackWorkspace == nil {
                 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
@@ -55,6 +54,11 @@ final class AppEnvironment: ObservableObject {
             }
             fallbackWorkspace?.makeKeyAndOrderFront(nil)
         }
+    }
+
+    func sendToScreenAI(_ image: NSImage) {
+        pendingScreenImage = image
+        openSection("screen")
     }
 
     func editScreenshot(_ image: NSImage, apply: ((NSImage) -> Void)? = nil) {

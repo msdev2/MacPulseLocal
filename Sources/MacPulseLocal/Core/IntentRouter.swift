@@ -5,6 +5,12 @@ enum IntentKind: String, Decodable, CaseIterable {
     case reviewScreen = "review_screen"
     case regenerateUI = "regenerate_ui"
     case clipboardCopy = "clipboard_copy"
+    case clipboardSearch = "clipboard_search"
+    case macpulseAction = "macpulse_action"
+    case youtubePlay = "youtube_play"
+    case calendarEvent = "calendar_event"
+    case sendMessage = "send_message"
+    case finderMove = "finder_move"
     case mouseAction = "mouse_action"
     case openApp = "open_app"
     case closeApp = "close_app"
@@ -80,6 +86,7 @@ final class IntentRouter {
     private let ollama: OllamaClient
     private let integrations: LocalIntegrations
     private let desktop: DesktopAgent
+    private let reminders: ReminderService
 
     private func resolveWebsite(_ name: String) async -> (URL, Bool)? {
         let subject = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -111,6 +118,7 @@ final class IntentRouter {
     init(ollama: OllamaClient, integrations: LocalIntegrations, reminders: ReminderService) {
         self.ollama = ollama
         self.integrations = integrations
+        self.reminders = reminders
         self.desktop = DesktopAgent(ollama: ollama, integrations: integrations, reminders: reminders)
     }
 
@@ -264,6 +272,9 @@ final class IntentRouter {
             case .shortcut(let chord, let message):
                 let ok = await MouseControl.sendShortcut(chord)
                 return IntentResult(userMessage: ok ? message : "Accessibility permission enable करें।", intent: nil, completed: ok)
+            case .macpulse(let action):
+                let res = await MacPulseTools.runMacPulseAction(action, env: AppEnvironment.shared)
+                return IntentResult(userMessage: res.message, intent: nil, completed: res.completed)
             }
         }
         if let live = InstantCommands.parseLiveControl(input) {
@@ -277,6 +288,9 @@ final class IntentRouter {
             case .shortcut(let chord, let message):
                 let ok = await MouseControl.sendShortcut(chord)
                 return IntentResult(userMessage: ok ? message : "Accessibility permission enable करें।", intent: nil, completed: ok)
+            case .macpulse(let action):
+                let res = await MacPulseTools.runMacPulseAction(action, env: AppEnvironment.shared)
+                return IntentResult(userMessage: res.message, intent: nil, completed: res.completed)
             default: break
             }
         }
@@ -367,10 +381,17 @@ final class IntentRouter {
         Classify every request by its meaning in context. Preserve names and numbers.
         Write identifiable app and website names in their conventional Latin spelling, even if the
         user spoke or transcribed them phonetically in Hindi. Use website for a public site.
-        Allowed kinds: uninstall_app, wallpaper, screenshot, review_screen, regenerate_ui, clipboard_copy, mouse_action, open_app, close_app, desktop_task, current_time, website, browser_open, browser_tab, web_search, sequence, calculation, system_volume, system_control, chat, unknown.
+        Allowed kinds: uninstall_app, wallpaper, screenshot, review_screen, regenerate_ui, clipboard_copy, clipboard_search, macpulse_action, youtube_play, calendar_event, send_message, finder_move, mouse_action, open_app, close_app, desktop_task, current_time, website, browser_open, browser_tab, web_search, sequence, calculation, system_volume, system_control, chat, unknown.
         User: \(quotedInput)
+        Current local date/time: \( { let f = ISO8601DateFormatter(); f.timeZone = .current; return f.string(from: Date()) }() ) (use this for calendar_event ISO 8601 dates).
         Recent conversation (context only): \(context)
         Installed apps: \(apps)
+        For clipboard_search: search MacPulse clipboard history and copy matching item; put search term in query.
+        For macpulse_action: open MacPulse internal tools; set appName to one of mac_clear, screen_ai, screenshot_edit, area_screenshot, rewrite, clipboard, reminders, models, settings, dashboard.
+        For youtube_play: search YouTube and open/play the top matching video directly; put video topic in query.
+        For calendar_event: create a Calendar event AND matching MacPulse voice reminder; put event title in query and ISO 8601 timestamp in source (e.g. 2026-12-31T10:00:00+05:30).
+        For send_message: send/draft a message in Messages app (always asks before sending); put recipient name/phone/email in appName and message body in query.
+        For finder_move: move selected Finder files into a folder; put destination folder (Desktop, Documents, Downloads, Pictures, Music, Movies, or path) in query.
         If the user requests multiple actions in one utterance, use sequence and put
         each action in plan as a standalone instruction in execution order. Leave steps empty.
         Resolve references between steps using the user's actual words. Do not add
@@ -719,6 +740,31 @@ final class IntentRouter {
                 NSPasteboard.general.setString(selected, forType: .string)
             }
             return IntentResult(userMessage: "Selected text clipboard पर copy कर दिया है।", intent: intent, completed: true)
+        case .clipboardSearch:
+            let res = await MacPulseTools.searchAndCopyClipboard(query: quick.query ?? "", clipper: AppEnvironment.shared.clipper)
+            return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
+        case .macpulseAction:
+            let action = (quick.appName?.isEmpty == false ? quick.appName : quick.query) ?? ""
+            let res = await MacPulseTools.runMacPulseAction(action.lowercased(), env: AppEnvironment.shared)
+            return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
+        case .youtubePlay:
+            let res = await MacPulseTools.playYouTube(query: quick.query ?? "", browserURL: browserURL)
+            return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
+        case .calendarEvent:
+            let title = (quick.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let iso = ISO8601DateFormatter()
+            iso.timeZone = .current
+            guard let eventDate = quick.source.flatMap({ iso.date(from: $0) }) else {
+                return IntentResult(userMessage: "Calendar event की तारीख और समय बताइए (जैसे कल सुबह 10 बजे)।", intent: intent)
+            }
+            let res = await MacPulseTools.addCalendarEvent(title: title, date: eventDate, reminders: reminders)
+            return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
+        case .sendMessage:
+            let res = await MacPulseTools.sendMessage(recipient: quick.appName ?? "", body: quick.query ?? "")
+            return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
+        case .finderMove:
+            let res = await MacPulseTools.moveSelectedFinderFiles(to: quick.query ?? "")
+            return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
         case .mouseAction:
             let message = try await desktop.control(transcript)
             return IntentResult(userMessage: message, intent: intent, completed: await desktop.lastTaskCompleted)

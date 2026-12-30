@@ -100,7 +100,22 @@ final class IntentParsingTests: XCTestCase {
         XCTAssertEqual(InstantCommands.parseLiveControl("refresh page"), .shortcut(chord: "command+r", message: "Page refresh कर दिया है।"))
         XCTAssertEqual(InstantCommands.parseLiveControl("स्पॉटलाइट खोलो"), .shortcut(chord: "command+space", message: "Spotlight खोल दिया है।"))
         XCTAssertEqual(InstantCommands.parseLiveControl("undo"), .shortcut(chord: "command+z", message: "Undo कर दिया है।"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("open mac clear"), .macpulse(action: "mac_clear"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("मैक क्लियर खोलो"), .macpulse(action: "mac_clear"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("open screen ai"), .macpulse(action: "screen_ai"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("edit screenshot"), .macpulse(action: "screenshot_edit"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("open rewrite"), .macpulse(action: "rewrite"))
+        XCTAssertEqual(InstantCommands.parseLiveControl("open clipboard"), .macpulse(action: "clipboard"))
         XCTAssertNil(InstantCommands.parseLiveControl("how do I scroll down?"))
+    }
+
+    @MainActor
+    func testMacPulseToolsResolveStandardFolders() {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        XCTAssertEqual(MacPulseTools.resolveFolder("Downloads")?.path, home + "/Downloads")
+        XCTAssertEqual(MacPulseTools.resolveFolder("Desktop folder")?.path, home + "/Desktop")
+        XCTAssertEqual(MacPulseTools.resolveFolder("डॉक्यूमेंट")?.path, home + "/Documents")
+        XCTAssertNil(MacPulseTools.resolveFolder("somewhere vague"))
     }
 
     func testSpeakerVerifierDistinguishesVoicesAndRejectsSilence() {
