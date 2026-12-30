@@ -129,6 +129,13 @@ final class IntentParsingTests: XCTestCase {
     }
 
     @MainActor
+    func testExtractFirstCodeBlockForScreenQA() {
+        let sample = "Error: missing return.\n```swift\nreturn 42\n```\nDone."
+        XCTAssertEqual(MacPulseTools.extractFirstCodeBlock(from: sample), "return 42")
+        XCTAssertNil(MacPulseTools.extractFirstCodeBlock(from: "No code block here"))
+    }
+
+    @MainActor
     func testMacPulseToolsResolveStandardFolders() {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         XCTAssertEqual(MacPulseTools.resolveFolder("Downloads")?.path, home + "/Downloads")

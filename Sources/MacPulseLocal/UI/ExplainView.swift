@@ -308,6 +308,81 @@ struct ExplainView: View {
 
             // MacPulse Tools
             .init(
+                category: "Screen AI",
+                title: "Screen Q&A + Instant Explain (One-Click Fix Copy)",
+                subtitle: "Asks about the active window error or your selected code/text, explains root cause in Hindi/Hinglish/English, and offers a 'Copy fix' chip.",
+                icon: "questionmark.bubble.fill",
+                tint: .purple,
+                steps: [
+                    "Select code/text (or keep the error window open).",
+                    "Ask what the error means or how to fix it.",
+                    "Click the 'Copy fix' chip in Chat to copy the suggested fix."
+                ],
+                examples: [
+                    .init(text: "What's this error on screen?", language: "English"),
+                    .init(text: "Explain this selected code", language: "English"),
+                    .init(text: "इस screen का error समझाओ", language: "Hinglish")
+                ],
+                actionTitle: "Open Chat",
+                action: { environment.floatingPanel.showChat(environment: environment) }
+            ),
+            .init(
+                category: "Apps & Web",
+                title: "Live Web / Page Summarizer",
+                subtitle: "Reads the active Safari/Chrome tab via BrowserPageReader and speaks 3–5 concise bullet points aloud.",
+                icon: "doc.plaintext.fill",
+                tint: .blue,
+                steps: [
+                    "Open any article, docs, or webpage in Safari or Chrome.",
+                    "Ask MacPulse to summarize the page.",
+                    "Read and hear 3–5 short Hinglish bullet points."
+                ],
+                examples: [
+                    .init(text: "Is page ko summarize karo", language: "Hinglish"),
+                    .init(text: "Summarize this webpage", language: "English")
+                ],
+                actionTitle: "Open Chat",
+                action: { environment.floatingPanel.showChat(environment: environment) }
+            ),
+            .init(
+                category: "Apps & Web",
+                title: "Apple Notes, Quick Capture & Shopping List",
+                subtitle: "Create and search Apple Notes by voice — or read a product right off your screen, save it to 'Shopping List', and add a MacPulse reminder.",
+                icon: "note.text.badge.plus",
+                tint: .orange,
+                steps: [
+                    "Say 'Note banao: ...' to save straight into Apple Notes.",
+                    "Say 'Search notes for ...' to find past notes by voice.",
+                    "On a shopping page, ask to add the screen product to Shopping List + reminder."
+                ],
+                examples: [
+                    .init(text: "Note banao: buy SSD for Mac", language: "Hinglish"),
+                    .init(text: "Search notes for SSD", language: "English"),
+                    .init(text: "Check screen and add product to shopping list and add reminder", language: "English")
+                ],
+                actionTitle: "Open Reminders",
+                action: { navigate("reminders") }
+            ),
+            .init(
+                category: "MacPulse Tools",
+                title: "Instant Translate / Rewrite Clipboard",
+                subtitle: "Rewrites or translates whatever is currently on your clipboard — copies it back automatically and can paste straight into your app.",
+                icon: "character.bubble.fill",
+                tint: .teal,
+                steps: [
+                    "Copy any text to your clipboard.",
+                    "Ask to rewrite tone or translate (optionally add 'paste karo').",
+                    "MacPulse updates your clipboard and pastes if asked."
+                ],
+                examples: [
+                    .init(text: "Clipboard ko professional English mein rewrite karke paste karo", language: "Hinglish"),
+                    .init(text: "Translate clipboard to Hindi", language: "English"),
+                    .init(text: "Fix grammar in clipboard", language: "English")
+                ],
+                actionTitle: "Open Clipper",
+                action: { navigate("clipper") }
+            ),
+            .init(
                 category: "MacPulse Tools",
                 title: "Clipboard Search & Auto-Copy (Clipper)",
                 subtitle: "Search your saved clipboard history by keyword or source app and copy the matching item right back — straight from voice or chat.",

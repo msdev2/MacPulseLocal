@@ -6,6 +6,10 @@ enum IntentKind: String, Decodable, CaseIterable {
     case regenerateUI = "regenerate_ui"
     case clipboardCopy = "clipboard_copy"
     case clipboardSearch = "clipboard_search"
+    case clipboardRewrite = "clipboard_rewrite"
+    case screenQA = "screen_qa"
+    case summarizePage = "summarize_page"
+    case appleNote = "apple_note"
     case macpulseAction = "macpulse_action"
     case youtubePlay = "youtube_play"
     case calendarEvent = "calendar_event"
@@ -395,6 +399,15 @@ final class IntentRouter {
     }
 
     func route(_ input: String, history: [ChatMessage] = [], onUpdate: (@MainActor (String) -> Void)? = nil, allowSequence: Bool = true, browserURL: URL? = nil, onTranscript: (@MainActor (String) -> Void)? = nil) async throws -> IntentResult {
+        // One-click "Copy fix" chip returned by Screen Q&A.
+        if input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "copy fix",
+           let fix = await MainActor.run(body: { MacPulseTools.lastSuggestedFix }), !fix.isEmpty {
+            await MainActor.run {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(fix, forType: .string)
+            }
+            return IntentResult(userMessage: "Fix clipboard पर copy कर दिया है।\n\(fix.prefix(160))", intent: nil, completed: true)
+        }
         // Handle multi-turn follow-up replies (works across both voice and typed chat).
         if allowSequence, let pending = getPending() {
             if Self.isCancelPhrase(input) {
@@ -660,12 +673,16 @@ final class IntentRouter {
         Classify every request by its meaning in context. Preserve names and numbers.
         Write identifiable app and website names in their conventional Latin spelling, even if the
         user spoke or transcribed them phonetically in Hindi. Use website for a public site.
-        Allowed kinds: uninstall_app, wallpaper, screenshot, review_screen, regenerate_ui, clipboard_copy, clipboard_search, macpulse_action, youtube_play, calendar_event, send_message, finder_move, mouse_action, open_app, close_app, desktop_task, current_time, website, browser_open, browser_tab, web_search, sequence, calculation, system_volume, system_control, chat, unknown.
+        Allowed kinds: uninstall_app, wallpaper, screenshot, review_screen, regenerate_ui, clipboard_copy, clipboard_search, clipboard_rewrite, screen_qa, summarize_page, apple_note, macpulse_action, youtube_play, calendar_event, send_message, finder_move, mouse_action, open_app, close_app, desktop_task, current_time, website, browser_open, browser_tab, web_search, sequence, calculation, system_volume, system_control, chat, unknown.
         User: \(quotedInput)
         Current local date/time: \( { let f = ISO8601DateFormatter(); f.timeZone = .current; return f.string(from: Date()) }() ) (use this for calendar_event ISO 8601 dates).
         Recent conversation (context only): \(context)
         Installed apps: \(apps)
         For clipboard_search: search MacPulse clipboard history and copy matching item; put search term in query.
+        For clipboard_rewrite: translate or rewrite the current clipboard text; put instruction in query (e.g. "professional English"), set restore=true if the user also wants it pasted (e.g. "paste karo").
+        For screen_qa: answer questions about the current screen, visible error, or selected code and suggest a fix; put the question in query.
+        For summarize_page: read and summarize the active Safari/Chrome browser tab into 3-5 spoken bullet points.
+        For apple_note: manage Apple Notes; set source to "create", "search", or "shopping_from_screen". For create put note body in query and optional title in appName. For search put keyword in query. For shopping_from_screen set restore=true if user also wants a reminder.
         For macpulse_action: open MacPulse internal tools; set appName to one of mac_clear, screen_ai, screenshot_edit, area_screenshot, rewrite, clipboard, reminders, models, settings, dashboard.
         For youtube_play: search YouTube and open/play the top matching video directly; put video topic in query.
         For calendar_event: create a Calendar event AND matching MacPulse voice reminder; put event title in query and ISO 8601 timestamp in source (e.g. 2026-12-31T10:00:00+05:30).
@@ -1040,6 +1057,43 @@ final class IntentRouter {
         case .clipboardSearch:
             let res = await MacPulseTools.searchAndCopyClipboard(query: quick.query ?? "", clipper: AppEnvironment.shared.clipper)
             return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
+        case .clipboardRewrite:
+            let res = await MacPulseTools.rewriteClipboard(
+                instruction: quick.query ?? input,
+                pasteAfter: quick.restore == true || input.lowercased().contains("paste") || input.contains("पेस्ट"),
+                ollama: ollama
+            )
+            return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
+        case .screenQA:
+            await onUpdate?("Screen / selection पढ़ रहा हूँ…")
+            let res = await MacPulseTools.explainScreenOrSelection(
+                question: quick.query ?? input,
+                ollama: ollama,
+                integrations: integrations
+            )
+            return IntentResult(userMessage: res.message, intent: intent, completed: res.completed, suggestions: res.suggestions)
+        case .summarizePage:
+            await onUpdate?("Active browser page पढ़ रहा हूँ…")
+            let res = await MacPulseTools.summarizeActivePage(ollama: ollama)
+            return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
+        case .appleNote:
+            let mode = (quick.source ?? "create").lowercased()
+            if mode == "search" {
+                let res = await MacPulseTools.searchAppleNotes(query: quick.query ?? "")
+                return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
+            } else if mode == "shopping_from_screen" {
+                let wantsReminder = quick.restore == true || input.lowercased().contains("remind") || input.contains("रिमाइंडर")
+                let res = await MacPulseTools.addScreenProductToShoppingList(
+                    addReminder: wantsReminder,
+                    ollama: ollama,
+                    integrations: integrations,
+                    reminders: reminders
+                )
+                return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
+            } else {
+                let res = await MacPulseTools.createAppleNote(title: quick.appName ?? "", body: quick.query ?? input)
+                return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
+            }
         case .macpulseAction:
             let action = (quick.appName?.isEmpty == false ? quick.appName : quick.query) ?? ""
             let res = await MacPulseTools.runMacPulseAction(action.lowercased(), env: AppEnvironment.shared)
