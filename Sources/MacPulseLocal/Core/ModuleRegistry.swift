@@ -39,6 +39,9 @@ enum ModuleRegistry {
         LocalModule(id: "reminders", title: "Reminders", symbol: "bell") { environment, _ in
             AnyView(ReminderSettingsView(service: environment.reminders))
         },
+        LocalModule(id: "explain", title: "Explain", symbol: "book.pages") { environment, navigate in
+            AnyView(ExplainView(environment: environment, navigate: navigate))
+        },
         LocalModule(id: "settings", title: "Settings", symbol: "gearshape") { environment, _ in
             AnyView(SettingsView(environment: environment))
         }

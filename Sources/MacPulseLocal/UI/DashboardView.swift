@@ -26,6 +26,7 @@ struct DashboardView: View {
         .init(id: "clipper", title: "Clipper", detail: "Clipboard history aur pinned items", icon: "clipboard", tint: .pink),
         .init(id: "models", title: "Local AI", detail: "Ollama models manage karein", icon: "cube.transparent", tint: .indigo),
         .init(id: "reminders", title: "Reminders", detail: "Breaks aur voice reminders", icon: "bell.badge", tint: .orange),
+        .init(id: "explain", title: "Explain", detail: "Guide, examples aur all features", icon: "book.pages", tint: .indigo),
         .init(id: "settings", title: "Mac Manage", detail: "Permissions, voice aur shortcuts", icon: "gearshape", tint: .teal)
     ]
     private var filtered: [Mode] {
@@ -149,14 +150,15 @@ struct DashboardView: View {
     private func header(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if wide {
-                HStack(alignment: .center, spacing: 20) {
+                HStack(alignment: .center, spacing: 14) {
                     greetingText
                     Spacer(minLength: 8)
-                    searchField.frame(width: 280)
+                    searchField.frame(width: 240)
+                    explainButton
                     chatButton
                 }
             } else {
-                HStack { greetingText; Spacer(); chatButton }
+                HStack { greetingText; Spacer(); explainButton; chatButton }
                 searchField
             }
         }
@@ -179,6 +181,11 @@ struct DashboardView: View {
             Text("Keep your Mac clean, productive aur local AI se connected.")
                 .foregroundStyle(.secondary).font(.callout)
         }
+    }
+    private var explainButton: some View {
+        Button { navigate("explain") } label: {
+            Label("Explain", systemImage: "book.pages").padding(.vertical, 4)
+        }.buttonStyle(PremiumButtonStyle(prominent: false))
     }
     private var chatButton: some View {
         Button { environment.floatingPanel.showChat(environment: environment) } label: {

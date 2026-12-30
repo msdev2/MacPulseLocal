@@ -21,6 +21,7 @@ private struct ScreenReview: Decodable {
     let issues: [String]?
     let suggestions: [String]?
     let extracted: String?
+    let findings: [ScreenFinding]?
 }
 
 private struct ScreenEntry: Identifiable {
@@ -52,6 +53,9 @@ struct ScreenWorkspaceView: View {
     @State private var tabBrowser: LocalIntegrations.CaptureTarget?
     @State private var history: [ScreenEntry] = []
     @State private var showHistory = false
+    @State private var mapSolutions = false
+    @State private var mapPreview = false
+    @State private var selectedFinding: Int?
 
     var body: some View {
         GeometryReader { geo in
@@ -102,6 +106,23 @@ struct ScreenWorkspaceView: View {
                 tabBrowser = nil
                 captureTab(tab)
             })
+        }
+        .sheet(isPresented: $mapPreview) {
+            if let image, !locatedFindings.isEmpty {
+                VStack(spacing: 12) {
+                    HStack {
+                        Label("Screen annotations", systemImage: "viewfinder").font(.title3.bold())
+                        Spacer()
+                        Button("Copy image") { copyMap() }
+                        Button("Save image") { saveMap() }
+                        Button("Done") { mapPreview = false }
+                    }
+                    ScrollView {
+                        ScreenIssueMap(image: image, findings: locatedFindings, solutions: mapSolutions,
+                                       selected: selectedFinding, onSelect: { selectedFinding = $0 })
+                    }
+                }.padding(18).frame(minWidth: 760, idealWidth: 1000, minHeight: 500, idealHeight: 740)
+            }
         }
         .sheet(isPresented: $cropping) {
             if let image {
@@ -288,15 +309,38 @@ struct ScreenWorkspaceView: View {
                 Image(nsImage: generated).resizable().scaledToFit().frame(maxHeight: 330)
                 Button("Use concept as reference") { image = generated; clearResult() }
             }
-            if let review {
+            if let image, !locatedFindings.isEmpty {
+                HStack {
+                    Picker("Annotation", selection: $mapSolutions) {
+                        Text("Issues").tag(false)
+                        Text("Solutions").tag(true)
+                    }.pickerStyle(.segmented)
+                    Button { mapPreview = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                        .help("Open full annotation image")
+                }
+                ScreenIssueMap(image: image, findings: locatedFindings, solutions: mapSolutions,
+                               selected: selectedFinding, onSelect: { selectedFinding = $0 })
+                HStack {
+                    Button { copyMap() } label: { Label("Copy image", systemImage: "doc.on.clipboard") }
+                    Button { saveMap() } label: { Label("Save image", systemImage: "square.and.arrow.down") }
+                }
+                Button {
+                    generateFromFindings()
+                } label: { Label("Generate redesign", systemImage: "wand.and.stars") }
+                .disabled(busy)
+                Text("Redesign uses the configured local LAN Studio.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            } else if let review {
+                if mode == .issues {
+                    Text("The model did not locate any issues on the screenshot. Try again or use a vision model that supports bounding boxes.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 if let summary = review.summary, !summary.isEmpty { section("Explanation", icon: "text.alignleft", items: [summary], tint: .indigo) }
                 if let issues = review.issues, !issues.isEmpty { section("Issues", icon: "exclamationmark.triangle", items: issues, tint: .orange) }
                 if let suggestions = review.suggestions, !suggestions.isEmpty { section("Suggestions", icon: "lightbulb", items: suggestions, tint: .green) }
                 if let extracted = review.extracted, !extracted.isEmpty { section("Extracted content", icon: "doc.text", items: [extracted], tint: .blue) }
-            } else if !raw.isEmpty {
-                Text(raw).textSelection(.enabled)
             }
-            if !raw.isEmpty {
+            if !raw.isEmpty && mode != .issues {
                 HStack {
                     Button("Copy report") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(raw, forType: .string) }
                     Button("Export") { export() }
@@ -352,6 +396,8 @@ struct ScreenWorkspaceView: View {
                     ForEach(Array(history.prefix(showHistory ? history.count : 4))) { entry in
                         Button {
                             image = entry.image; review = entry.review; raw = entry.raw; generated = nil
+                            mapSolutions = false; selectedFinding = nil
+                            if entry.title == ScreenMode.issues.rawValue { mode = .issues }
                             status = "Previous analysis loaded."
                         } label: {
                             HStack {
@@ -376,7 +422,54 @@ struct ScreenWorkspaceView: View {
         environment.pendingScreenImage = nil
     }
 
-    private func clearResult() { review = nil; raw = ""; generated = nil }
+    private var locatedFindings: [ScreenFinding] {
+        (review?.findings ?? []).filter { $0.bounds != nil && !($0.issue ?? "").isEmpty }
+    }
+
+    private func generateFromFindings() {
+        guard let image, !locatedFindings.isEmpty else { return }
+        let fixes = locatedFindings.enumerated().map { index, finding in
+            "\(index + 1). \(finding.heading): \(finding.issue ?? "") — \(finding.fix)"
+        }.joined(separator: "\n")
+        busy = true; status = "Generating a redesign from the reference…"
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                let data = try png(image)
+                let result = try await environment.integrations.regenerateImage(data, instruction: """
+                Create an improved UI screenshot using this reference. Preserve the screen's
+                content and overall layout. Apply only these localized fixes:
+                \(fixes)
+                """)
+                guard let concept = NSImage(data: result) else { throw OllamaError.invalidResponse }
+                generated = concept
+                status = "Redesign concept ready."
+            } catch { status = error.localizedDescription }
+        }
+    }
+
+    private func annotationImage() -> NSImage? {
+        guard let image, !locatedFindings.isEmpty else { return nil }
+        return ScreenIssueMap(image: image, findings: locatedFindings, solutions: mapSolutions).renderedImage()
+    }
+    private func copyMap() {
+        guard let image = annotationImage() else { status = "Could not render annotation image."; return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([image])
+        status = "Annotation image copied."
+    }
+    private func saveMap() {
+        guard let image = annotationImage() else { status = "Could not render annotation image."; return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = mapSolutions ? "Screen solutions.png" : "Screen issues.png"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try png(image).write(to: url, options: .atomic); status = "Annotation image saved." }
+        catch { status = error.localizedDescription }
+    }
+    private func clearResult() {
+        review = nil; raw = ""; generated = nil; mapSolutions = false; selectedFinding = nil
+    }
     private func png(_ image: NSImage) throws -> Data {
         guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
               let data = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
@@ -405,17 +498,40 @@ struct ScreenWorkspaceView: View {
                     case .extract: focus = "Transcribe the visible text into extracted."
                     case .regenerate: focus = ""
                     }
-                    let prompt = """
-                    Inspect this screenshot. \(focus) Respond in natural Hinglish. Return only JSON:
-                    {"summary":"...","issues":["..."],"suggestions":["..."],"extracted":"..."}
-                    Use empty arrays or empty string for irrelevant fields. User instructions: \(extra)
-                    """
+                    let prompt: String
+                    if chosenMode == .issues {
+                        prompt = """
+                        Inspect the supplied screenshot for concrete visual usability issues.
+                        Locate each issue precisely on the visible image. Return only JSON:
+                        {"summary":"short summary","issues":[],"suggestions":[],"extracted":"",
+                         "findings":[{"title":"section name","issue":"specific problem",
+                         "solution":"specific practical fix, or empty if uncertain",
+                         "x1":0,"y1":0,"x2":100,"y2":100}]}
+                        Coordinates are normalized to 0..1000 over the entire supplied image,
+                        origin top left. Box only the affected visible section, not the whole
+                        screenshot. Return one finding per distinct problem, at most 8.
+                        Do not invent locations or issues. Use an empty findings array if none
+                        can be located. Describe findings in concise natural Hinglish.
+                        User instructions: \(extra)
+                        """
+                    } else {
+                        prompt = """
+                        Inspect this screenshot. \(focus) Respond in natural Hinglish. Return only JSON:
+                        {"summary":"...","issues":["..."],"suggestions":["..."],"extracted":"..."}
+                        Use empty arrays or empty string for irrelevant fields. User instructions: \(extra)
+                        """
+                    }
                     let answer = try await environment.ollama.conversation(
                         [ChatMessage(role: "user", content: prompt, images: [data.base64EncodedString()])],
                         modelOverride: visionModel)
                     raw = answer
                     if let start = answer.firstIndex(of: "{"), let end = answer.lastIndex(of: "}"), start <= end {
                         review = try? JSONDecoder().decode(ScreenReview.self, from: Data(answer[start...end].utf8))
+                    }
+                    if review == nil {
+                        status = "The vision model returned an unreadable report. Please retry analysis."
+                    } else if chosenMode == .issues {
+                        status = locatedFindings.isEmpty ? "No reliable locations returned." : "\(locatedFindings.count) sections marked on the reference."
                     }
                     history.insert(ScreenEntry(image: image, title: chosenMode.rawValue, review: review, raw: raw), at: 0)
                     if history.count > 20 { history.removeLast() }
