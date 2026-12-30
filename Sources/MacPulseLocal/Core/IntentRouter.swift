@@ -418,9 +418,16 @@ final class IntentRouter {
         For an absolute brightness or volume percentage set level to that number; otherwise level=-1.
         Close all user apps means close_all, which force quits them.
         """
-        // Use the configured fast command model. The general chat model may be
-        // a much larger vision model and should not delay every voice action.
-        let raw = try await ollama.structuredGenerate(routingPrompt, schema: schema)
+        // Use the stronger selected model for multi-step/complex requests (tiny 1.5B models loop/repeat steps).
+        let lowerInput = input.lowercased()
+        let isComplex = input.count > 60
+            || lowerInput.contains(",")
+            || lowerInput.contains(" and ")
+            || lowerInput.contains(" then ")
+            || input.contains(" और ")
+            || input.contains(" करके ")
+            || input.contains(" फिर ")
+        let raw = try await ollama.structuredGenerate(routingPrompt, schema: schema, modelOverride: isComplex ? ollama.selectedModel : nil)
         try Task.checkCancellation()
         let voiceFields = try? JSONDecoder().decode(VoicePlanFields.self, from: Data(raw.utf8))
         // Keep a grounded spelling fallback if the full rewrite cannot be used.
@@ -746,14 +753,22 @@ final class IntentRouter {
         func stopped(_ message: String) -> IntentResult {
             IntentResult(userMessage: (messages + [message]).joined(separator: "\n"), intent: nil)
         }
-        // Execute the model's ordered plan without reclassifying steps by words.
+        // Execute the model's ordered plan while guarding against repeated identical steps.
+        var lastOpenedKey: String?
         let ordered = steps
         for step in ordered {
             try Task.checkCancellation()
+            let normTarget = (step.target ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let normQuery = (step.query ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let stepKey = "\(step.kind)|\(normTarget)|\(normQuery)"
+            if ["open_browser", "open_website", "search"].contains(step.kind), stepKey == lastOpenedKey {
+                continue
+            }
             if step.kind == "open_browser" {
                 let outcome = await integrations.launchBrowser(named: step.target, context: sourceInput)
                 guard outcome.success else { return stopped(outcome.message) }
                 browser = outcome.url
+                lastOpenedKey = stepKey
                 messages.append(outcome.message)
                 continue
             }
@@ -779,9 +794,11 @@ final class IntentRouter {
                 let opened = await WebDestinations.open(url, browserURL: browser)
                 guard opened == "Website browser mein open kar di hai." else { return stopped(opened) }
                 expectedPage = url
+                lastOpenedKey = stepKey
                 messages.append(step.kind == "search" ? "Search results open कर दिए हैं।" : "\(target) open हो गया है।")
                 continue
             }
+            lastOpenedKey = nil
             if step.kind == "other" {
                 let result = try await route(step.instruction, history: context, allowSequence: false, browserURL: browser)
                 if let selected = result.browserURL { browser = selected }

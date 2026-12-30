@@ -170,7 +170,7 @@ final class OllamaClient {
     }
 
     private func routerModel() async throws -> String {
-        let preferred = UserDefaults.standard.string(forKey: "intentModel") ?? "qwen2.5:1.5b"
+        let preferred = UserDefaults.standard.string(forKey: "intentModel") ?? selectedModel ?? "qwen2.5vl:7b"
         if let cached = routerModelCache, cached.preference == preferred, Date().timeIntervalSince(cached.date) < 60 { return cached.name }
         let available = try await models().map(\.name)
         guard let name = available.contains(preferred) ? preferred : (selectedModel ?? available.first) else {
@@ -323,7 +323,7 @@ final class OllamaClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "model": model, "prompt": prompt, "stream": false, "format": schema,
-            "options": ["num_ctx": 8192, "num_predict": 700, "temperature": 0],
+            "options": ["num_ctx": 8192, "num_predict": 700, "temperature": 0, "repeat_penalty": 1.15],
             "keep_alive": "10m", "think": false
         ] as [String: Any])
         let (data, response) = try await session.data(for: request)
