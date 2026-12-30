@@ -83,10 +83,77 @@ struct IntentResult {
 }
 
 final class IntentRouter {
+    struct PendingFollowUp: Equatable {
+        enum Kind: Equatable {
+            case wallpaper
+            case socialPost(platform: String)
+            case calendarEvent
+            case sendMessage
+            case youtubePlay
+            case finderMove
+            case search
+        }
+        let kind: Kind
+        let originalRequest: String
+        let createdAt: Date
+    }
+
     private let ollama: OllamaClient
     private let integrations: LocalIntegrations
     private let desktop: DesktopAgent
     private let reminders: ReminderService
+    private let pendingLock = NSLock()
+    private var pendingFollowUp: PendingFollowUp?
+
+    private func getPending() -> PendingFollowUp? {
+        pendingLock.lock(); defer { pendingLock.unlock() }
+        guard let item = pendingFollowUp, Date().timeIntervalSince(item.createdAt) < 300 else {
+            pendingFollowUp = nil
+            return nil
+        }
+        return item
+    }
+
+    private func setPending(_ item: PendingFollowUp?) {
+        pendingLock.lock(); defer { pendingLock.unlock() }
+        pendingFollowUp = item
+    }
+
+    nonisolated static func isCancelPhrase(_ input: String) -> Bool {
+        let s = input.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let cancels: Set<String> = [
+            "cancel", "never mind", "nevermind", "skip", "stop", "abort", "forget it",
+            "nahi", "chodo", "chhodo", "rehne do", "radd", "रद्द", "छोड़ो", "रहने दो", "नहीं", "बंद करो"
+        ]
+        return cancels.contains(s)
+    }
+
+    nonisolated static func detectIncompleteFollowUp(_ input: String) -> PendingFollowUp? {
+        let s = input.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        // Incomplete wallpaper request (no topic given yet).
+        let asksWallpaper = s.contains("wallpaper") || s.contains("background") || s.contains("वॉलपेपर")
+        let changeVerb = s.contains("change") || s.contains("set") || s.contains("update") || s.contains("lagao") || s.contains("badlo") || s.contains("बदलो") || s.contains("लगाओ")
+        let words = s.split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).map(String.init)
+        if asksWallpaper && changeVerb && words.count <= 5 && !s.contains("restore") && !s.contains("reset") {
+            let generic: Set<String> = [
+                "change", "set", "update", "my", "the", "desktop", "mac", "macbook", "screen", "wallpaper",
+                "background", "please", "to", "a", "new", "karo", "kar", "do", "lagao", "badlo", "मेरा",
+                "डेस्कटॉप", "वॉलपेपर", "बदलो", "लगाओ", "करो", "कर", "दो", "चाहिए", "want", "need", "i"
+            ]
+            if words.allSatisfy({ generic.contains($0) }) {
+                return PendingFollowUp(kind: .wallpaper, originalRequest: input, createdAt: Date())
+            }
+        }
+        // Incomplete social post request (no topic/content given yet).
+        let hasSocial = s.contains("facebook") || s.contains("फेसबुक") || s.contains("instagram") || s.contains("twitter") || s.contains("linkedin") || s.contains("x.com")
+        let hasPost = s.contains("post") || s.contains("पोस्ट")
+        let hasTopic = s.contains("about ") || s.contains("saying ") || s.contains("trending") || s.contains("youtube") || s.contains("ट्रेंडिंग") || s.contains("यूट्यूब") || s.contains("paste") || s.contains("copy") || s.contains("topic") && s.contains("from")
+        if hasSocial && hasPost && !hasTopic && words.count <= 10 {
+            let platform = s.contains("instagram") ? "Instagram" : s.contains("linkedin") ? "LinkedIn" : s.contains("twitter") ? "X" : "Facebook"
+            return PendingFollowUp(kind: .socialPost(platform: platform), originalRequest: input, createdAt: Date())
+        }
+        return nil
+    }
 
     private func resolveWebsite(_ name: String) async -> (URL, Bool)? {
         let subject = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -237,6 +304,57 @@ final class IntentRouter {
     }
 
     func route(_ input: String, history: [ChatMessage] = [], onUpdate: (@MainActor (String) -> Void)? = nil, allowSequence: Bool = true, browserURL: URL? = nil, onTranscript: (@MainActor (String) -> Void)? = nil) async throws -> IntentResult {
+        // Handle multi-turn follow-up replies (works across both voice and typed chat).
+        if allowSequence, let pending = getPending() {
+            if Self.isCancelPhrase(input) {
+                setPending(nil)
+                return IntentResult(userMessage: "ठीक है, रद्द कर दिया।", intent: nil, completed: true)
+            }
+            setPending(nil)
+            switch pending.kind {
+            case .wallpaper:
+                guard AgentMode.selected != .dryRun && AgentMode.selected != .guide else {
+                    return IntentResult(userMessage: "Preview: wallpaper '\(input)' set hoga.", intent: nil)
+                }
+                let cursor = await MainActor.run { CursorCompanion.shared }
+                await MainActor.run {
+                    cursor.show(at: CGEvent(source: nil)?.location ?? .zero, caption: "Wallpaper · \(input)")
+                }
+                let message = try await WallpaperService.shared.run(query: input, source: "commons", restore: false)
+                await MainActor.run { cursor.finish() }
+                return IntentResult(userMessage: message, intent: nil, completed: !message.contains("नहीं मिला"))
+            case .socialPost(let platform):
+                let combined: String
+                let lower = input.lowercased()
+                if lower.contains("trending") || lower.contains("youtube") || input.contains("ट्रेंडिंग") || input.contains("यूट्यूब") {
+                    combined = "Open Safari browser, open YouTube, search for a trending topic, copy the trending topic title, open \(platform.lowercased()).com, open Create Post, paste the copied trending topic, and leave ready or submit only after confirmation."
+                } else {
+                    combined = "Open Safari browser, open \(platform.lowercased()).com, create a new post, paste this content: \(input), and ask before submitting."
+                }
+                return try await route(combined, history: history, onUpdate: onUpdate, allowSequence: true, browserURL: browserURL, onTranscript: onTranscript)
+            case .youtubePlay:
+                let res = await MacPulseTools.playYouTube(query: input, browserURL: browserURL)
+                return IntentResult(userMessage: res.message, intent: nil, completed: res.completed)
+            case .finderMove:
+                let res = await MacPulseTools.moveSelectedFinderFiles(to: input)
+                return IntentResult(userMessage: res.message, intent: nil, completed: res.completed)
+            case .calendarEvent, .sendMessage, .search:
+                let combined = "\(pending.originalRequest)\nFollow-up details: \(input)"
+                return try await route(combined, history: history, onUpdate: onUpdate, allowSequence: true, browserURL: browserURL, onTranscript: onTranscript)
+            }
+        }
+        // Detect incomplete wallpaper / social post intents and ask a crisp follow-up question.
+        if allowSequence, let incomplete = Self.detectIncompleteFollowUp(input) {
+            setPending(incomplete)
+            switch incomplete.kind {
+            case .wallpaper:
+                return IntentResult(userMessage: "कौन-सा wallpaper लगाना है? (जैसे Avengers, space, nature)", intent: nil, completed: false)
+            case .socialPost(let platform):
+                return IntentResult(userMessage: "\(platform) पर क्या post करना है? (कोई topic लिखें या 'trending topic from YouTube' बोलें)", intent: nil, completed: false)
+            default:
+                break
+            }
+        }
         let candidates = await InstalledApps.names()
         // Fast deterministic path for common Hindi/English/Hinglish commands (skips LLM round-trip).
         if let instant = InstantCommands.parse(input) {
@@ -625,7 +743,8 @@ final class IntentRouter {
             }
             let query = (quick.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard quick.restore == true || !query.isEmpty else {
-                return IntentResult(userMessage: "किस विषय का wallpaper लगाना है, बताइए।", intent: intent)
+                setPending(PendingFollowUp(kind: .wallpaper, originalRequest: input, createdAt: Date()))
+                return IntentResult(userMessage: "किस विषय का wallpaper लगाना है, बताइए। (जैसे Avengers, space, nature)", intent: intent)
             }
             let source = ["movie", "game", "commons"].contains(quick.source ?? "") ? quick.source! : "commons"
             let message = try await WallpaperService.shared.run(query: query, source: source, restore: quick.restore == true)
@@ -748,22 +867,39 @@ final class IntentRouter {
             let res = await MacPulseTools.runMacPulseAction(action.lowercased(), env: AppEnvironment.shared)
             return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
         case .youtubePlay:
-            let res = await MacPulseTools.playYouTube(query: quick.query ?? "", browserURL: browserURL)
+            let q = (quick.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !q.isEmpty else {
+                setPending(PendingFollowUp(kind: .youtubePlay, originalRequest: input, createdAt: Date()))
+                return IntentResult(userMessage: "YouTube पर क्या देखना या चलाना है?", intent: intent)
+            }
+            let res = await MacPulseTools.playYouTube(query: q, browserURL: browserURL)
             return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
         case .calendarEvent:
             let title = (quick.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let iso = ISO8601DateFormatter()
             iso.timeZone = .current
             guard let eventDate = quick.source.flatMap({ iso.date(from: $0) }) else {
+                setPending(PendingFollowUp(kind: .calendarEvent, originalRequest: input, createdAt: Date()))
                 return IntentResult(userMessage: "Calendar event की तारीख और समय बताइए (जैसे कल सुबह 10 बजे)।", intent: intent)
             }
             let res = await MacPulseTools.addCalendarEvent(title: title, date: eventDate, reminders: reminders)
             return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
         case .sendMessage:
-            let res = await MacPulseTools.sendMessage(recipient: quick.appName ?? "", body: quick.query ?? "")
+            let to = (quick.appName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = (quick.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !to.isEmpty, !body.isEmpty else {
+                setPending(PendingFollowUp(kind: .sendMessage, originalRequest: input, createdAt: Date()))
+                return IntentResult(userMessage: "किसे और क्या message भेजना है?", intent: intent)
+            }
+            let res = await MacPulseTools.sendMessage(recipient: to, body: body)
             return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
         case .finderMove:
-            let res = await MacPulseTools.moveSelectedFinderFiles(to: quick.query ?? "")
+            let dest = (quick.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !dest.isEmpty else {
+                setPending(PendingFollowUp(kind: .finderMove, originalRequest: input, createdAt: Date()))
+                return IntentResult(userMessage: "Files किस folder में move करनी हैं? (जैसे Desktop, Documents, Downloads)", intent: intent)
+            }
+            let res = await MacPulseTools.moveSelectedFinderFiles(to: dest)
             return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
         case .mouseAction:
             let message = try await desktop.control(transcript)

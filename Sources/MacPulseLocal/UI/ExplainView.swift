@@ -82,7 +82,13 @@ struct ExplainView: View {
     ]
 
     private var features: [FeatureCard] {
-        [
+        let voiceKey = environment.voice.binding(for: .voice).display
+        let chatKey = environment.voice.binding(for: .chat).display
+        let rewriteKey = environment.voice.binding(for: .rewrite).display
+        let shotKey = environment.voice.binding(for: .screenshot).display
+        let areaKey = environment.voice.binding(for: .areaScreenshot).display
+        let clipKey = environment.voice.binding(for: .clipboard).display
+        return [
             // Voice
             .init(
                 category: "Voice",
@@ -91,14 +97,14 @@ struct ExplainView: View {
                 icon: "mic.fill",
                 tint: .indigo,
                 steps: [
-                    "Press Control + Space (or click the mic button in Chat).",
+                    "Press \(voiceKey) (or click the mic button in Chat).",
                     "Speak naturally — pause ~1.1 sec to send automatically.",
-                    "Press Escape or Control + Space again to stop listening."
+                    "Press Escape or \(voiceKey) again to stop listening."
                 ],
                 examples: [
                     .init(text: "आज मौसम कैसा है, short में बताओ।", language: "Hinglish"),
-                    .init(text: "Summarize how I can organize my Mac desktop.", language: "English"),
-                    .init(text: "कल सुबह 10 बजे meeting का reminder लगा दो।", language: "Hinglish")
+                    .init(text: "Need to post something on Facebook → (asks what) → trending topic from YouTube", language: "Multi-step"),
+                    .init(text: "Change desktop wallpaper → (asks which) → Avengers", language: "Multi-step")
                 ],
                 actionTitle: "Open Chat",
                 action: { environment.floatingPanel.showChat(environment: environment) }
@@ -133,8 +139,8 @@ struct ExplainView: View {
                     "Right-click / Hold → quick actions menu; drag to reposition."
                 ],
                 examples: [
-                    .init(text: "Control + Option + Space → toggle Chat", language: "Shortcut"),
-                    .init(text: "Command + Shift + R → Rewrite selection", language: "Shortcut")
+                    .init(text: "\(chatKey) → toggle Chat", language: "Shortcut"),
+                    .init(text: "\(rewriteKey) → Rewrite selection", language: "Shortcut")
                 ],
                 actionTitle: "Open Settings",
                 action: { navigate("settings") }
@@ -264,7 +270,7 @@ struct ExplainView: View {
                 icon: "camera.viewfinder",
                 tint: .purple,
                 steps: [
-                    "Say 'edit screenshot' or 'area screenshot' (or use your global shortcut).",
+                    "Say 'edit screenshot' (\(shotKey)) or 'area screenshot' (\(areaKey)).",
                     "Annotate with arrows, shapes, highlights, or text.",
                     "Copy, save, or click Screen AI to analyze it."
                 ],
@@ -308,7 +314,7 @@ struct ExplainView: View {
                 icon: "clipboard.fill",
                 tint: .pink,
                 steps: [
-                    "Enable Clipper in Dashboard or Settings.",
+                    "Enable Clipper in Dashboard or Settings (or press \(clipKey)).",
                     "Ask voice/chat to search and copy any past item.",
                     "Or say 'open clipboard' to browse and pin items."
                 ],
@@ -347,12 +353,12 @@ struct ExplainView: View {
                 tint: .teal,
                 steps: [
                     "Highlight text in Mail, Slack, Notes, or browser.",
-                    "Press Command + Shift + R, double-click the bubble, or say 'open rewrite'.",
+                    "Press \(rewriteKey), double-click the bubble, or say 'open rewrite'.",
                     "Pick a style preset or custom prompt, then replace or copy."
                 ],
                 examples: [
                     .init(text: "open rewrite", language: "Voice / Chat"),
-                    .init(text: "Command + Shift + R", language: "Shortcut")
+                    .init(text: rewriteKey, language: "Shortcut")
                 ],
                 actionTitle: "Open Rewrite",
                 action: { environment.floatingPanel.rewriteSelection(environment: environment) }

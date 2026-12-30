@@ -109,6 +109,18 @@ final class IntentParsingTests: XCTestCase {
         XCTAssertNil(InstantCommands.parseLiveControl("how do I scroll down?"))
     }
 
+    func testMultiTurnFollowUpDetectionAndCancel() {
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("change desktop wallpaper")?.kind, .wallpaper)
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("wallpaper बदलो")?.kind, .wallpaper)
+        XCTAssertNil(IntentRouter.detectIncompleteFollowUp("set space wallpaper"))
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("need to post something in facebook")?.kind, .socialPost(platform: "Facebook"))
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("facebook par post karna hai")?.kind, .socialPost(platform: "Facebook"))
+        XCTAssertNil(IntentRouter.detectIncompleteFollowUp("post trending topic from youtube on facebook"))
+        XCTAssertTrue(IntentRouter.isCancelPhrase("cancel"))
+        XCTAssertTrue(IntentRouter.isCancelPhrase("छोड़ो"))
+        XCTAssertFalse(IntentRouter.isCancelPhrase("avengers"))
+    }
+
     @MainActor
     func testMacPulseToolsResolveStandardFolders() {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
