@@ -28,7 +28,15 @@ struct FloatingWidgetView: View {
                                 in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 1) {
                     Text("MacPulse Chat").font(.headline)
-                    Text("Local AI · Hinglish").font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Text("Local AI · Hinglish").font(.caption).foregroundStyle(.secondary)
+                        let mode = AgentMode.selected
+                        if mode == .dryRun || mode == .guide {
+                            Text("· \(mode.title) (Preview only)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.orange)
+                        }
+                    }
                 }
                 Spacer()
                 if !messages.isEmpty {
