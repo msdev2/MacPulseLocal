@@ -13,6 +13,7 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/transcribe.py "$APP/Contents/Resources/transcribe.py"
 cp Resources/speech_worker.py "$APP/Contents/Resources/speech_worker.py"
 cp Resources/studio_voice.py "$APP/Contents/Resources/studio_voice.py"
+cp Resources/piper_voice.py "$APP/Contents/Resources/piper_voice.py"
 cp Resources/download_whisper.py "$APP/Contents/Resources/download_whisper.py"
 chmod +x "$APP/Contents/MacOS/MacPulseLocal"
 SIGNING_ID=$(security find-identity -v -p codesigning | awk '/"Apple Development:/ { print $2; exit }')

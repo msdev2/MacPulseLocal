@@ -278,7 +278,7 @@ private struct VoiceLivePreview: View {
                             .font(.callout)
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Live preview · 1.6s pause ke baad send aur mic pause hoga")
+                        Text("Live preview · 1.1s pause ke baad send aur mic pause hoga")
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                 }

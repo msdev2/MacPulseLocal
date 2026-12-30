@@ -114,7 +114,11 @@ final class AppEnvironment: ObservableObject {
         didStart = true
         SpeechModelManager.migrateRecognitionSettings()
         if let old = UserDefaults.standard.string(forKey: "speechVoice"), old == "Lekha" || old == "Rishi" {
-            UserDefaults.standard.set(old == "Rishi" ? "Chatterbox Hindi Male" : "Chatterbox Hindi Female", forKey: "speechVoice")
+            UserDefaults.standard.set(ReplyVoice.piperFast, forKey: "speechVoice")
+        }
+        if !UserDefaults.standard.bool(forKey: "fastReplyVoiceMigration") && ReplyVoice.hasPiper() {
+            UserDefaults.standard.set(ReplyVoice.piperFast, forKey: "speechVoice")
+            UserDefaults.standard.set(true, forKey: "fastReplyVoiceMigration")
         }
         LocalMCPServer.shared.configure(router: intentRouter, integrations: integrations)
         reminders.start()
@@ -143,6 +147,9 @@ final class AppEnvironment: ObservableObject {
             self?.updatePlaybackSuppression()
         }
         reminders.onVoiceError = { [weak self] in self?.statusMessage = "आवाज़ उपलब्ध नहीं: " + $0 }
+        voiceOutput.onWarning = { [weak self] message in
+            self?.statusMessage = message
+        }
         voiceOutput.onError = { [weak self] message in
             self?.publish("Voice playback नहीं हो पाया। Settings में reply voice और Mac का audio output check करें।")
             self?.statusMessage = "Voice playback: " + message

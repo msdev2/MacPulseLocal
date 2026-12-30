@@ -41,7 +41,7 @@ final class VoiceShortcut: ObservableObject {
     private var consecutiveSpeechFrames = 0
     private var noiseFloor: Double = -80
     @Published private(set) var effectiveThreshold: Double = -42
-    let silenceDelay: TimeInterval = 1.6
+    let silenceDelay: TimeInterval = 1.1
     let maxSegmentDuration: TimeInterval = 25
     var onTranscript: ((String, String?) -> Void)?
     var onStatus: ((String) -> Void)?
@@ -189,7 +189,7 @@ final class VoiceShortcut: ObservableObject {
             if !suppressed { startSegment() }
             guard active else { return }
             onListening?(true)
-            onStatus?("Continuous voice on · 1.6 sec pause par send · Esc to stop")
+            onStatus?("Continuous voice on · 1.1 sec pause par send · Esc to stop")
         }
     }
 
@@ -243,7 +243,7 @@ final class VoiceShortcut: ObservableObject {
             }
         } else if micSilentWarning && avg > -90 {
             micSilentWarning = false
-            onStatus?("Continuous voice on · 1.6 sec pause par send · Esc to stop")
+            onStatus?("Continuous voice on · 1.1 sec pause par send · Esc to stop")
         }
         if now.timeIntervalSince(lastLevelLog) >= 2.0 {
             lastLevelLog = now
@@ -355,7 +355,7 @@ final class VoiceShortcut: ObservableObject {
     private func resumeListeningIfReady() {
         guard active, !suppressed, !processing, pending.isEmpty, recorder == nil else { return }
         startSegment()
-        onStatus?("Listening · 1.6 sec pause par send · Esc to stop")
+        onStatus?("Listening · 1.1 sec pause par send · Esc to stop")
     }
 
     func stopVoice() { if active || starting { stop(cancel: true) } }
