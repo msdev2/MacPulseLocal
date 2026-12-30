@@ -111,6 +111,8 @@ final class IntentParsingTests: XCTestCase {
 
     func testMultiTurnFollowUpDetectionAndCancel() {
         XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("change desktop wallpaper")?.kind, .wallpaper)
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("desktop का wallpaper change करो।")?.kind, .wallpaper)
+        XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("मेरे MacBook का wallpaper बदल दो")?.kind, .wallpaper)
         XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("wallpaper बदलो")?.kind, .wallpaper)
         XCTAssertNil(IntentRouter.detectIncompleteFollowUp("set space wallpaper"))
         XCTAssertEqual(IntentRouter.detectIncompleteFollowUp("need to post something in facebook")?.kind, .socialPost(platform: "Facebook"))

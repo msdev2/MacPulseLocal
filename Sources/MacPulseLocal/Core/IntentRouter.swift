@@ -227,12 +227,18 @@ final class IntentRouter {
 
         // Incomplete wallpaper request (no topic given yet).
         let asksWallpaper = s.contains("wallpaper") || s.contains("background") || s.contains("वॉलपेपर")
-        let changeVerb = s.contains("change") || s.contains("set") || s.contains("update") || s.contains("lagao") || s.contains("badlo") || s.contains("बदलो") || s.contains("लगाओ")
-        if asksWallpaper && changeVerb && words.count <= 5 && !s.contains("restore") && !s.contains("reset") {
+        let changeVerb = s.contains("change") || s.contains("set") || s.contains("update")
+            || s.contains("lagao") || s.contains("badlo") || s.contains("badal")
+            || s.contains("बदलो") || s.contains("बदल") || s.contains("लगाओ") || s.contains("चेंज") || s.contains("सेट")
+        if asksWallpaper && changeVerb && words.count <= 8 && !s.contains("restore") && !s.contains("reset") {
             let generic: Set<String> = [
                 "change", "set", "update", "my", "the", "desktop", "mac", "macbook", "screen", "wallpaper",
-                "background", "please", "to", "a", "new", "karo", "kar", "do", "lagao", "badlo", "मेरा",
-                "डेस्कटॉप", "वॉलपेपर", "बदलो", "लगाओ", "करो", "कर", "दो", "चाहिए", "want", "need", "i"
+                "background", "please", "plz", "to", "a", "new", "of", "on", "karo", "kar", "do", "kardo",
+                "lagao", "badlo", "badal", "ka", "ki", "ke", "ko", "mera", "meri", "mere", "pe", "par", "mein",
+                "want", "need", "i", "can", "you", "chahiye", "chahta", "hoon", "hai",
+                "मेरा", "मेरी", "मेरे", "का", "की", "के", "को", "पर", "में", "डेस्कटॉप", "मैक", "मैकबुक",
+                "स्क्रीन", "वॉलपेपर", "बदलो", "बदल", "लगाओ", "चेंज", "सेट", "करो", "कर", "दो", "करदो",
+                "चाहिए", "कृपया", "है", "नया"
             ]
             if words.allSatisfy({ generic.contains($0) }) {
                 return PendingFollowUp(kind: .wallpaper, originalRequest: input, createdAt: Date())
@@ -838,6 +844,11 @@ final class IntentRouter {
                     return recovered
                 }
             }
+        }
+        if kind == .wallpaper && (quick.restore != true) && (quick.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return askFollowUp(kind: .wallpaper, originalRequest: input,
+                               question: "किस विषय का wallpaper लगाना है?",
+                               suggestions: ["Avengers", "Space", "Nature landscape", "Dark minimal"], intent: intent)
         }
         if ![IntentKind.chat, .unknown, .uninstallApp].contains(kind), (quick.confidence ?? 0) < 0.75 {
             return IntentResult(userMessage: "आदेश स्पष्ट नहीं हुआ। कृपया थोड़ा साफ़ बताइए।", intent: intent)
