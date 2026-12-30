@@ -66,7 +66,7 @@ struct SettingsView: View {
     @State private var selected = ""
     @State private var status = ""
     @State private var permissions = PermissionStatus(accessibility: false, screenRecording: false)
-    @AppStorage("speechVoice") private var speechVoice = "Chatterbox Hindi Female"
+    @AppStorage("speechVoice") private var speechVoice = ReplyVoice.piperFast
     @AppStorage("speechLanguage") private var speechLanguage = "hinglish"
     @AppStorage("speechThreshold") private var speechThreshold = -42.0
     @AppStorage("autoMicSensitivity") private var autoMicSensitivity = true
@@ -157,9 +157,14 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             SettingsCard("Reply voice", icon: "speaker.wave.2") {
-                Text("Chat and selected text use this studio voice.")
+                Text("Piper Hindi (Fast) ~50ms mein bolta hai. Chatterbox studio voice zyada natural hai (~7s).")
                     .font(.caption).foregroundStyle(.secondary)
-                WorkspaceMenu(title: "Studio voice", selection: $speechVoice, options: ["Chatterbox Hindi Female", "Chatterbox Hindi Male"])
+                WorkspaceMenu(title: "Voice", selection: $speechVoice, options: ReplyVoice.allOptions)
+                    .onChange(of: speechVoice) { _, _ in environment.voiceOutput.warm() }
+                if ReplyVoice.isOutputMuted() {
+                    Label("Mac का audio output muted है। Volume unmute करें।", systemImage: "speaker.slash.fill")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 Button("Preview voice") {
                     environment.voiceOutput.speak("नमस्ते। मैं आपकी मदद के लिए तैयार हूँ।")
                 }

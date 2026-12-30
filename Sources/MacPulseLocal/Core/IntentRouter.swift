@@ -230,6 +230,45 @@ final class IntentRouter {
 
     func route(_ input: String, history: [ChatMessage] = [], onUpdate: (@MainActor (String) -> Void)? = nil, allowSequence: Bool = true, browserURL: URL? = nil, onTranscript: (@MainActor (String) -> Void)? = nil) async throws -> IntentResult {
         let candidates = await InstalledApps.names()
+        // Fast deterministic path for common Hindi/English/Hinglish commands (skips LLM round-trip).
+        if let instant = InstantCommands.parse(input) {
+            switch instant {
+            case .system(let action, let level):
+                var completed = false
+                let message = await SystemActions.perform(action, appName: nil, level: level) { completed = true }
+                return IntentResult(userMessage: message, intent: nil, completed: completed)
+            case .volume(let direction, let level):
+                guard AgentMode.selected != .dryRun && AgentMode.selected != .guide else {
+                    return IntentResult(userMessage: "Preview: volume change hoga. Koi badlav nahi kiya.", intent: nil)
+                }
+                let dir: VolumeControl.Direction
+                switch direction {
+                case "down": dir = .down(10)
+                case "up": dir = .up
+                case "mute": dir = .mute
+                case "unmute": dir = .unmute
+                case "set": dir = .set(level ?? 50)
+                default: dir = .up
+                }
+                var completed = false
+                let message = await VolumeControl.apply(dir) { completed = true }
+                return IntentResult(userMessage: message, intent: nil, completed: completed)
+            case .screenshot:
+                guard AgentMode.selected != .dryRun && AgentMode.selected != .guide else {
+                    return IntentResult(userMessage: "Preview: स्क्रीनशॉट clipboard पर कॉपी होगा। कोई बदलाव नहीं किया।", intent: nil)
+                }
+                return IntentResult(userMessage: try await integrations.captureScreenshotToClipboard(), intent: nil, completed: true)
+            }
+        }
+        if let app = InstalledApps.explicitOpenApp(in: input, candidates: candidates) {
+            guard AgentMode.selected != .dryRun && AgentMode.selected != .guide else {
+                return IntentResult(userMessage: "Preview: \(app) open hoga. Koi badlav nahi kiya.", intent: nil)
+            }
+            let message = await InstalledApps.open(app)
+            let success = message == "\(app) open हो गया है।"
+            let selectedBrowser = success ? await integrations.browserURL(matching: app) : nil
+            return IntentResult(userMessage: message, intent: nil, completed: success, browserURL: selectedBrowser)
+        }
         let apps = candidates.joined(separator: ", ")
         let quotedInput = String(decoding: try JSONEncoder().encode(input), as: UTF8.self)
         let recent = history.suffix(6).map { ["role": $0.role, "content": String($0.content.prefix(600))] }
