@@ -98,6 +98,27 @@ struct FloatingWidgetView: View {
                     }
                 }
                 if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red) }
+                if !environment.quickSuggestions.isEmpty && !busy {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(environment.quickSuggestions, id: \.self) { suggestion in
+                                Button {
+                                    draft = suggestion
+                                    send()
+                                } label: {
+                                    Text(suggestion)
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .foregroundStyle(Color.indigo)
+                                        .background(Color.indigo.opacity(0.12), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .pointerCursor()
+                            }
+                        }
+                    }
+                }
                 HStack(alignment: .bottom, spacing: 10) {
                     Button { importing = true } label: { Image(systemName: "paperclip").font(.title3) }
                         .buttonStyle(.plain).pointerCursor().help("Attach image, PDF or text")
@@ -187,7 +208,7 @@ struct FloatingWidgetView: View {
         let prior = context
         let userMessage = ChatMessage(role: "user", content: content, images: images.isEmpty ? nil : images)
         messages.append(ChatMessage(role: "user", content: display.isEmpty ? "Attachment" : display))
-        draft = ""; attachments = []; error = ""; preview = nil; busy = true
+        draft = ""; attachments = []; error = ""; preview = nil; busy = true; environment.quickSuggestions = []
         request = Task { @MainActor in
             environment.beginThinking()
             defer { busy = false; environment.endThinking() }
@@ -201,6 +222,7 @@ struct FloatingWidgetView: View {
                         context += [userMessage, reply]
                     } else {
                     let result = try await environment.intentRouter.route(text, history: prior, onUpdate: { streaming = $0 })
+                    environment.quickSuggestions = result.suggestions
                     let reply = ChatMessage(role: "assistant", content: result.userMessage)
                     messages.append(reply)
                     context += [userMessage, reply]

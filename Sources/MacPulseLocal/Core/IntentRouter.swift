@@ -80,6 +80,7 @@ struct IntentResult {
     var imageData: Data? = nil
     var completed: Bool = false
     var browserURL: URL? = nil
+    var suggestions: [String] = []
 }
 
 final class IntentRouter {
@@ -87,11 +88,17 @@ final class IntentRouter {
         enum Kind: Equatable {
             case wallpaper
             case socialPost(platform: String)
+            case openBrowser
+            case openWebsite
+            case openApp
+            case closeApp
+            case uninstallApp
+            case search
             case calendarEvent
             case sendMessage
             case youtubePlay
             case finderMove
-            case search
+            case general
         }
         let kind: Kind
         let originalRequest: String
@@ -119,6 +126,47 @@ final class IntentRouter {
         pendingFollowUp = item
     }
 
+    @MainActor
+    private static func installedBrowsers() -> [String] {
+        let known: [(String, String)] = [
+            ("Safari", "com.apple.Safari"),
+            ("Google Chrome", "com.google.Chrome"),
+            ("Brave Browser", "com.brave.Browser"),
+            ("Firefox", "org.mozilla.firefox"),
+            ("Microsoft Edge", "com.microsoft.edgemac"),
+            ("Arc", "company.thebrowser.Browser"),
+            ("Vivaldi", "com.vivaldi.Vivaldi"),
+            ("Opera", "com.operasoftware.Opera")
+        ]
+        let found = known.compactMap { name, bundle -> String? in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil ? name : nil
+        }
+        return found.isEmpty ? ["Safari", "Google Chrome"] : found
+    }
+
+    @MainActor
+    private static func runningUserApps() -> [String] {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let apps = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != own
+                && $0.bundleIdentifier != "com.apple.finder"
+        }
+        return Array(Set(apps.compactMap(\.localizedName))).sorted().prefix(5).map { $0 }
+    }
+
+    private func askFollowUp(
+        kind: PendingFollowUp.Kind,
+        originalRequest: String,
+        question: String,
+        suggestions: [String],
+        intent: NaturalIntent? = nil
+    ) -> IntentResult {
+        setPending(PendingFollowUp(kind: kind, originalRequest: originalRequest, createdAt: Date()))
+        let cleanSuggestions = suggestions.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let suffix = cleanSuggestions.isEmpty ? "" : "\nSuggestions: " + cleanSuggestions.joined(separator: " · ")
+        return IntentResult(userMessage: question + suffix, intent: intent, completed: false, suggestions: cleanSuggestions)
+    }
+
     nonisolated static func isCancelPhrase(_ input: String) -> Bool {
         let s = input.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let cancels: Set<String> = [
@@ -129,11 +177,53 @@ final class IntentRouter {
     }
 
     nonisolated static func detectIncompleteFollowUp(_ input: String) -> PendingFollowUp? {
-        let s = input.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let s = input.lowercased()
+            .replacingOccurrences(of: "।", with: "")
+            .replacingOccurrences(of: ".", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = s.split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).map(String.init)
+        guard !words.isEmpty else { return nil }
+
+        let openVerbs: Set<String> = ["open", "launch", "start", "kholo", "khol", "खोलो", "खोल", "ओपन", "करो", "कर", "दो", "please", "plz", "my", "the", "a", "an"]
+        let wordSet = Set(words)
+
+        // Generic "open browser" without specifying which browser.
+        let browserWords: Set<String> = ["browser", "ब्राउज़र", "ब्राउजर", "webbrowser"]
+        if !wordSet.isDisjoint(with: browserWords) && words.count <= 4 && wordSet.isSubset(of: openVerbs.union(browserWords)) {
+            return PendingFollowUp(kind: .openBrowser, originalRequest: input, createdAt: Date())
+        }
+
+        // Generic "open website" without URL/site name.
+        let siteWords: Set<String> = ["website", "site", "वेबसाइट", "साइट"]
+        if !wordSet.isDisjoint(with: siteWords) && words.count <= 4 && wordSet.isSubset(of: openVerbs.union(siteWords)) {
+            return PendingFollowUp(kind: .openWebsite, originalRequest: input, createdAt: Date())
+        }
+
+        // Generic "open/close/uninstall app" without app name.
+        let appWords: Set<String> = ["app", "application", "ऐप", "एप्लीकेशन"]
+        if !wordSet.isDisjoint(with: appWords) && words.count <= 4 {
+            if wordSet.isSubset(of: openVerbs.union(appWords)) {
+                return PendingFollowUp(kind: .openApp, originalRequest: input, createdAt: Date())
+            }
+            let closeVerbs: Set<String> = ["close", "quit", "band", "bund", "बंद", "बन्द", "करो", "कर", "दो", "please", "my", "the", "a"]
+            if wordSet.isSubset(of: closeVerbs.union(appWords)) {
+                return PendingFollowUp(kind: .closeApp, originalRequest: input, createdAt: Date())
+            }
+            let removeVerbs: Set<String> = ["uninstall", "remove", "delete", "hatao", "अनइंस्टॉल", "हटाओ", "डिलीट", "करो", "कर", "दो", "please", "my", "the", "a"]
+            if wordSet.isSubset(of: removeVerbs.union(appWords)) {
+                return PendingFollowUp(kind: .uninstallApp, originalRequest: input, createdAt: Date())
+            }
+        }
+
+        // Generic "search" without query.
+        let searchWords: Set<String> = ["search", "google", "find", "सर्च", "खोजो", "ढूंढो", "करो", "कर", "दो", "on", "पर", "please"]
+        if words.count <= 3 && wordSet.isSubset(of: searchWords) && !wordSet.isDisjoint(with: Set(["search", "सर्च", "खोजो", "ढूंढो"])) {
+            return PendingFollowUp(kind: .search, originalRequest: input, createdAt: Date())
+        }
+
         // Incomplete wallpaper request (no topic given yet).
         let asksWallpaper = s.contains("wallpaper") || s.contains("background") || s.contains("वॉलपेपर")
         let changeVerb = s.contains("change") || s.contains("set") || s.contains("update") || s.contains("lagao") || s.contains("badlo") || s.contains("बदलो") || s.contains("लगाओ")
-        let words = s.split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).map(String.init)
         if asksWallpaper && changeVerb && words.count <= 5 && !s.contains("restore") && !s.contains("reset") {
             let generic: Set<String> = [
                 "change", "set", "update", "my", "the", "desktop", "mac", "macbook", "screen", "wallpaper",
@@ -144,10 +234,11 @@ final class IntentRouter {
                 return PendingFollowUp(kind: .wallpaper, originalRequest: input, createdAt: Date())
             }
         }
+
         // Incomplete social post request (no topic/content given yet).
         let hasSocial = s.contains("facebook") || s.contains("फेसबुक") || s.contains("instagram") || s.contains("twitter") || s.contains("linkedin") || s.contains("x.com")
         let hasPost = s.contains("post") || s.contains("पोस्ट")
-        let hasTopic = s.contains("about ") || s.contains("saying ") || s.contains("trending") || s.contains("youtube") || s.contains("ट्रेंडिंग") || s.contains("यूट्यूब") || s.contains("paste") || s.contains("copy") || s.contains("topic") && s.contains("from")
+        let hasTopic = s.contains("about ") || s.contains("saying ") || s.contains("trending") || s.contains("youtube") || s.contains("ट्रेंडिंग") || s.contains("यूट्यूब") || s.contains("paste") || s.contains("copy") || (s.contains("topic") && s.contains("from"))
         if hasSocial && hasPost && !hasTopic && words.count <= 10 {
             let platform = s.contains("instagram") ? "Instagram" : s.contains("linkedin") ? "LinkedIn" : s.contains("twitter") ? "X" : "Facebook"
             return PendingFollowUp(kind: .socialPost(platform: platform), originalRequest: input, createdAt: Date())
@@ -332,25 +423,95 @@ final class IntentRouter {
                     combined = "Open Safari browser, open \(platform.lowercased()).com, create a new post, paste this content: \(input), and ask before submitting."
                 }
                 return try await route(combined, history: history, onUpdate: onUpdate, allowSequence: true, browserURL: browserURL, onTranscript: onTranscript)
+            case .openBrowser:
+                let outcome = await integrations.launchBrowser(named: input, context: input)
+                return IntentResult(userMessage: outcome.message, intent: nil, completed: outcome.success, browserURL: outcome.url)
+            case .openWebsite:
+                guard let (url, searched) = await resolveWebsite(input) else {
+                    return askFollowUp(kind: .openWebsite, originalRequest: pending.originalRequest,
+                                       question: "कौन-सी website खोलनी है?",
+                                       suggestions: ["YouTube", "Google", "GitHub", "Facebook", "Gmail"])
+                }
+                let opened = await WebDestinations.open(url, browserURL: browserURL)
+                let ok = opened == "Website browser mein open kar di hai."
+                return IntentResult(userMessage: ok ? (searched ? "\(input) search कर दिया है।" : "\(input) open हो गया है।") : opened, intent: nil, completed: ok)
+            case .openApp:
+                let candidates = await InstalledApps.names()
+                if let matched = InstalledApps.match(input, in: candidates) {
+                    let msg = await InstalledApps.open(matched)
+                    return IntentResult(userMessage: msg, intent: nil, completed: msg == "\(matched) open हो गया है।")
+                }
+                return try await route("open \(input)", history: history, onUpdate: onUpdate, allowSequence: true, browserURL: browserURL, onTranscript: onTranscript)
+            case .closeApp:
+                let candidates = await InstalledApps.names()
+                if let matched = InstalledApps.match(input, in: candidates) {
+                    let msg = await InstalledApps.close(matched)
+                    return IntentResult(userMessage: msg, intent: nil, completed: true)
+                }
+                return askFollowUp(kind: .closeApp, originalRequest: pending.originalRequest,
+                                   question: "कौन-सा app बंद करना है?",
+                                   suggestions: await Self.runningUserApps())
+            case .uninstallApp:
+                return await uninstallResult(name: input, intent: nil)
             case .youtubePlay:
                 let res = await MacPulseTools.playYouTube(query: input, browserURL: browserURL)
                 return IntentResult(userMessage: res.message, intent: nil, completed: res.completed)
             case .finderMove:
                 let res = await MacPulseTools.moveSelectedFinderFiles(to: input)
                 return IntentResult(userMessage: res.message, intent: nil, completed: res.completed)
-            case .calendarEvent, .sendMessage, .search:
+            case .search:
+                guard let url = WebDestinations.searchURL(for: input) else {
+                    return askFollowUp(kind: .search, originalRequest: pending.originalRequest,
+                                       question: "क्या search करना है?",
+                                       suggestions: ["latest tech news", "SwiftUI tutorial", "weather today"])
+                }
+                let opened = await WebDestinations.open(url, browserURL: browserURL)
+                return IntentResult(userMessage: opened == "Website browser mein open kar di hai." ? "'\(input)' के search results खोल दिए हैं।" : opened, intent: nil, completed: true)
+            case .calendarEvent, .sendMessage, .general:
                 let combined = "\(pending.originalRequest)\nFollow-up details: \(input)"
                 return try await route(combined, history: history, onUpdate: onUpdate, allowSequence: true, browserURL: browserURL, onTranscript: onTranscript)
             }
         }
-        // Detect incomplete wallpaper / social post intents and ask a crisp follow-up question.
+        // Detect incomplete intents and ask a crisp follow-up question with live suggestions.
         if allowSequence, let incomplete = Self.detectIncompleteFollowUp(input) {
-            setPending(incomplete)
             switch incomplete.kind {
             case .wallpaper:
-                return IntentResult(userMessage: "कौन-सा wallpaper लगाना है? (जैसे Avengers, space, nature)", intent: nil, completed: false)
+                return askFollowUp(kind: .wallpaper, originalRequest: input,
+                                   question: "कौन-सा wallpaper लगाना है?",
+                                   suggestions: ["Avengers", "Space", "Nature landscape", "Dark minimal"])
             case .socialPost(let platform):
-                return IntentResult(userMessage: "\(platform) पर क्या post करना है? (कोई topic लिखें या 'trending topic from YouTube' बोलें)", intent: nil, completed: false)
+                return askFollowUp(kind: .socialPost(platform: platform), originalRequest: input,
+                                   question: "\(platform) पर क्या post करना है?",
+                                   suggestions: ["trending topic from YouTube", "short tech update", "good morning post"])
+            case .openBrowser:
+                return askFollowUp(kind: .openBrowser, originalRequest: input,
+                                   question: "कौन-सा browser खोलना है?",
+                                   suggestions: await Self.installedBrowsers())
+            case .openWebsite:
+                return askFollowUp(kind: .openWebsite, originalRequest: input,
+                                   question: "कौन-सी website खोलनी है?",
+                                   suggestions: ["YouTube", "Google", "GitHub", "Facebook", "Gmail"])
+            case .openApp:
+                let apps = await InstalledApps.names()
+                let preferred = ["Safari", "Google Chrome", "Notes", "Finder", "Calendar", "Mail", "Messages"].filter { apps.contains($0) }
+                let suggestions = preferred.isEmpty ? Array(apps.prefix(5)) : Array(preferred.prefix(5))
+                return askFollowUp(kind: .openApp, originalRequest: input,
+                                   question: "कौन-सा app खोलना है?",
+                                   suggestions: suggestions)
+            case .closeApp:
+                let running = await Self.runningUserApps()
+                return askFollowUp(kind: .closeApp, originalRequest: input,
+                                   question: "कौन-सा app बंद करना है?",
+                                   suggestions: running.isEmpty ? ["Safari", "Google Chrome"] : running)
+            case .uninstallApp:
+                let apps = await InstalledApps.names()
+                return askFollowUp(kind: .uninstallApp, originalRequest: input,
+                                   question: "कौन-सा app uninstall करना है?",
+                                   suggestions: Array(apps.prefix(5)))
+            case .search:
+                return askFollowUp(kind: .search, originalRequest: input,
+                                   question: "क्या search करना है?",
+                                   suggestions: ["latest tech news", "SwiftUI tutorial", "weather today"])
             default:
                 break
             }
@@ -682,7 +843,9 @@ final class IntentRouter {
             }
             guard let query = quick.query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   let url = WebDestinations.searchURL(for: query, site: quick.appName) else {
-                return IntentResult(userMessage: "Kya search karna hai?", intent: intent)
+                return askFollowUp(kind: .search, originalRequest: input,
+                                   question: "क्या search करना है?",
+                                   suggestions: ["latest tech news", "SwiftUI tutorial", "weather today"], intent: intent)
             }
             let opened = await WebDestinations.open(url, browserURL: browserURL)
             let success = opened == "Website browser mein open kar di hai."
@@ -691,7 +854,13 @@ final class IntentRouter {
             guard AgentMode.selected != .dryRun && AgentMode.selected != .guide else {
                 return IntentResult(userMessage: "Preview: browser open hoga.", intent: intent)
             }
-            let outcome = await integrations.launchBrowser(named: quick.appName, context: input)
+            let requested = (quick.appName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if requested.isEmpty {
+                return askFollowUp(kind: .openBrowser, originalRequest: input,
+                                   question: "कौन-सा browser खोलना है?",
+                                   suggestions: await Self.installedBrowsers(), intent: intent)
+            }
+            let outcome = await integrations.launchBrowser(named: requested, context: input)
             return IntentResult(userMessage: outcome.message, intent: intent, completed: outcome.success, browserURL: outcome.url)
         case .systemControl:
             let action = quick.systemAction ?? "none"
@@ -743,8 +912,9 @@ final class IntentRouter {
             }
             let query = (quick.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard quick.restore == true || !query.isEmpty else {
-                setPending(PendingFollowUp(kind: .wallpaper, originalRequest: input, createdAt: Date()))
-                return IntentResult(userMessage: "किस विषय का wallpaper लगाना है, बताइए। (जैसे Avengers, space, nature)", intent: intent)
+                return askFollowUp(kind: .wallpaper, originalRequest: input,
+                                   question: "किस विषय का wallpaper लगाना है?",
+                                   suggestions: ["Avengers", "Space", "Nature landscape", "Dark minimal"], intent: intent)
             }
             let source = ["movie", "game", "commons"].contains(quick.source ?? "") ? quick.source! : "commons"
             let message = try await WallpaperService.shared.run(query: query, source: source, restore: quick.restore == true)
@@ -755,7 +925,9 @@ final class IntentRouter {
             }
             let site = (quick.query?.isEmpty == false ? quick.query : quick.appName) ?? ""
             guard let (url, searched) = await resolveWebsite(site) else {
-                return IntentResult(userMessage: "Kaunsi website open karni hai?", intent: intent)
+                return askFollowUp(kind: .openWebsite, originalRequest: input,
+                                   question: "कौन-सी website खोलनी है?",
+                                   suggestions: ["YouTube", "Google", "GitHub", "Facebook", "Gmail"], intent: intent)
             }
             let namedBrowser = await integrations.browserURL(matching: quick.appName ?? "")
             let opened = await WebDestinations.open(url, browserURL: namedBrowser ?? browserURL)
@@ -788,7 +960,10 @@ final class IntentRouter {
                 return IntentResult(userMessage: "Preview: ऐप बंद करना। कोई बदलाव नहीं किया।", intent: intent)
             }
             guard let name = intent.appName, let matched = InstalledApps.match(name, in: candidates) else {
-                return IntentResult(userMessage: "कौन-सा ऐप बंद करना है? उसका नाम दोबारा बताइए।", intent: intent)
+                let running = await Self.runningUserApps()
+                return askFollowUp(kind: .closeApp, originalRequest: input,
+                                   question: "कौन-सा app बंद करना है?",
+                                   suggestions: running.isEmpty ? ["Safari", "Google Chrome"] : running, intent: intent)
             }
             guard await verifiesAppClose(matched, input: transcript) else {
                 return IntentResult(userMessage: "बंद करने वाला ऐप स्पष्ट नहीं मिला।", intent: nil)
@@ -803,7 +978,10 @@ final class IntentRouter {
                 return IntentResult(userMessage: "Preview: ऐप खोलना। कोई बदलाव नहीं किया।", intent: intent)
             }
             guard let name = intent.appName, !name.isEmpty else {
-                return IntentResult(userMessage: "Kaunsa app open karna hai?", intent: intent)
+                let preferred = ["Safari", "Google Chrome", "Notes", "Finder", "Calendar", "Mail", "Messages"].filter { candidates.contains($0) }
+                return askFollowUp(kind: .openApp, originalRequest: input,
+                                   question: "कौन-सा app खोलना है?",
+                                   suggestions: preferred.isEmpty ? Array(candidates.prefix(5)) : Array(preferred.prefix(5)), intent: intent)
             }
             if let browserURL, let url = WebDestinations.destination(for: name) {
                 let message = await WebDestinations.open(url, browserURL: browserURL)
@@ -869,8 +1047,9 @@ final class IntentRouter {
         case .youtubePlay:
             let q = (quick.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !q.isEmpty else {
-                setPending(PendingFollowUp(kind: .youtubePlay, originalRequest: input, createdAt: Date()))
-                return IntentResult(userMessage: "YouTube पर क्या देखना या चलाना है?", intent: intent)
+                return askFollowUp(kind: .youtubePlay, originalRequest: input,
+                                   question: "YouTube पर क्या देखना या चलाना है?",
+                                   suggestions: ["trending tech news", "lo-fi coding music", "SwiftUI tutorial"], intent: intent)
             }
             let res = await MacPulseTools.playYouTube(query: q, browserURL: browserURL)
             return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
@@ -879,8 +1058,9 @@ final class IntentRouter {
             let iso = ISO8601DateFormatter()
             iso.timeZone = .current
             guard let eventDate = quick.source.flatMap({ iso.date(from: $0) }) else {
-                setPending(PendingFollowUp(kind: .calendarEvent, originalRequest: input, createdAt: Date()))
-                return IntentResult(userMessage: "Calendar event की तारीख और समय बताइए (जैसे कल सुबह 10 बजे)।", intent: intent)
+                return askFollowUp(kind: .calendarEvent, originalRequest: input,
+                                   question: "Calendar event की तारीख और समय बताइए।",
+                                   suggestions: ["tomorrow 10 AM", "today 5 PM", "next Monday 11 AM"], intent: intent)
             }
             let res = await MacPulseTools.addCalendarEvent(title: title, date: eventDate, reminders: reminders)
             return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
@@ -888,16 +1068,18 @@ final class IntentRouter {
             let to = (quick.appName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let body = (quick.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !to.isEmpty, !body.isEmpty else {
-                setPending(PendingFollowUp(kind: .sendMessage, originalRequest: input, createdAt: Date()))
-                return IntentResult(userMessage: "किसे और क्या message भेजना है?", intent: intent)
+                return askFollowUp(kind: .sendMessage, originalRequest: input,
+                                   question: "किसे और क्या message भेजना है?",
+                                   suggestions: ["Rahul: I'll be 10 minutes late", "Mom: reached safely"], intent: intent)
             }
             let res = await MacPulseTools.sendMessage(recipient: to, body: body)
             return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)
         case .finderMove:
             let dest = (quick.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !dest.isEmpty else {
-                setPending(PendingFollowUp(kind: .finderMove, originalRequest: input, createdAt: Date()))
-                return IntentResult(userMessage: "Files किस folder में move करनी हैं? (जैसे Desktop, Documents, Downloads)", intent: intent)
+                return askFollowUp(kind: .finderMove, originalRequest: input,
+                                   question: "Files किस folder में move करनी हैं?",
+                                   suggestions: ["Downloads", "Documents", "Desktop", "Pictures"], intent: intent)
             }
             let res = await MacPulseTools.moveSelectedFinderFiles(to: dest)
             return IntentResult(userMessage: res.message, intent: intent, completed: res.completed)

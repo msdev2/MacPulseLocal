@@ -23,6 +23,7 @@ final class AppEnvironment: ObservableObject {
     @Published var previewImage: Data?
     @Published var latestReply: ChatMessage?
     @Published var latestVoiceTranscript: ChatMessage?
+    @Published var quickSuggestions: [String] = []
     @Published private(set) var chatCancelID = UUID()
     @Published var selectedSection = "dashboard"
     var openDashboard: (() -> Void)?
@@ -248,6 +249,7 @@ final class AppEnvironment: ObservableObject {
                         let reply = OllamaClient.hindiEnglishText(result.userMessage)
                             ? result.userMessage
                             : "Reply में दूसरी language आ गई। कृपया फिर से पूछें।"
+                        self.quickSuggestions = result.suggestions
                         self.publish(reply, image: result.imageData)
                         if result.imageData == nil { self.voiceOutput.speak(reply) }
                     }
