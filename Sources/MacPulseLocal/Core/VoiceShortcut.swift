@@ -232,7 +232,7 @@ final class VoiceShortcut: ObservableObject {
             noiseFloor = 0.95 * noiseFloor + 0.05 * avg
         }
         let threshold = UserDefaults.standard.object(forKey: "autoMicSensitivity") as? Bool ?? true
-            ? min(manualThreshold, max(-75, noiseFloor + 12)) : manualThreshold
+            ? min(manualThreshold, max(-52, noiseFloor + 14)) : manualThreshold
         effectiveThreshold = threshold
         let elapsed = now.timeIntervalSince(segmentStart)
         if elapsed >= 2.0 && (!bufferReady || maxLevelInSegment <= -100) {
@@ -430,8 +430,10 @@ final class VoiceShortcut: ObservableObject {
             let verification = SpeakerVerifier.shared.verify(audioURL: audio)
             guard id == sessionID else { return }
             guard verification.accepted else {
+                let pct = Int((verification.score * 100).rounded())
+                let req = Int((SpeakerVerifier.shared.threshold * 100).rounded())
                 voiceLog.info("Speaker rejected: score=\(verification.score, format: .fixed(precision: 2)) reason=\(verification.reason ?? "", privacy: .public)")
-                onStatus?("Doosri awaaz detect hui — command ignore kiya.")
+                onStatus?("Doosri awaaz detect hui (\(pct)% < \(req)%) — command ignore kiya.")
                 return
             }
             let outcome = await transcribe(audio)

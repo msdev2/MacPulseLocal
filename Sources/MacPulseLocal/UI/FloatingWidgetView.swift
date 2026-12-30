@@ -82,6 +82,18 @@ struct FloatingWidgetView: View {
             Divider()
             VStack(alignment: .leading, spacing: 8) {
                 VoiceLivePreview(voice: environment.voice, isThinking: environment.isThinking)
+                if !environment.statusMessage.isEmpty && environment.statusMessage != "Ready" && !environment.voice.isProcessing {
+                    Text(environment.statusMessage)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(
+                            environment.statusMessage.contains("error") || environment.statusMessage.contains("fail") || environment.statusMessage.contains("silent")
+                                ? Color.red
+                                : (environment.statusMessage.contains("Doosri awaaz") || environment.statusMessage.contains("muted")
+                                    ? Color.orange
+                                    : Color.secondary)
+                        )
+                        .lineLimit(2)
+                }
                 CameraControls(camera: environment.camera)
                 if !attachments.isEmpty {
                     ScrollView(.horizontal) {

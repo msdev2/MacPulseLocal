@@ -80,6 +80,34 @@ final class OllamaClient {
         self.session = session
     }
 
+    func structuredVision(_ prompt: String, image: Data, model: String, schema: [String: Any]) async throws -> String {
+        var request = URLRequest(url: baseURL.appending(path: "api/chat"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 180
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let message = ["role": "user", "content": prompt, "images": [image.base64EncodedString()]] as [String: Any]
+        func body(format: Any) throws -> Data {
+            try JSONSerialization.data(withJSONObject: [
+                "model": model, "messages": [message], "stream": false, "format": format,
+                "options": ["temperature": 0, "num_predict": 2200, "num_ctx": 16384],
+                "think": false
+            ] as [String: Any])
+        }
+        request.httpBody = try body(format: schema)
+        var (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode == 400 {
+            request.httpBody = try body(format: "json")
+            (data, response) = try await session.data(for: request)
+        }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw OllamaError.unavailable }
+        struct Reply: Decodable {
+            struct Message: Decodable { let content: String }
+            let message: Message
+        }
+        ModelUsage.record(model)
+        return try JSONDecoder().decode(Reply.self, from: data).message.content
+    }
+
     func conversation(_ messages: [ChatMessage], modelOverride: String? = nil, onUpdate: (@MainActor (String) -> Void)? = nil) async throws -> String {
         struct Request: Encodable { let model: String; let messages: [ChatMessage]; let stream: Bool }
         struct Response: Decodable { struct Message: Decodable { let content: String }; let message: Message }

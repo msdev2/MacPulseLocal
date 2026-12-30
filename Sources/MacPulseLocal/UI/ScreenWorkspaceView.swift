@@ -331,7 +331,7 @@ struct ScreenWorkspaceView: View {
                 Text("Redesign uses the configured local LAN Studio.")
                     .font(.caption2).foregroundStyle(.secondary)
             } else if let review {
-                if mode == .issues {
+                if mode == .issues || mode == .suggestions {
                     Text("The model did not locate any issues on the screenshot. Try again or use a vision model that supports bounding boxes.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -340,7 +340,7 @@ struct ScreenWorkspaceView: View {
                 if let suggestions = review.suggestions, !suggestions.isEmpty { section("Suggestions", icon: "lightbulb", items: suggestions, tint: .green) }
                 if let extracted = review.extracted, !extracted.isEmpty { section("Extracted content", icon: "doc.text", items: [extracted], tint: .blue) }
             }
-            if !raw.isEmpty && mode != .issues {
+            if !raw.isEmpty && mode != .issues && mode != .suggestions {
                 HStack {
                     Button("Copy report") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(raw, forType: .string) }
                     Button("Export") { export() }
@@ -398,6 +398,7 @@ struct ScreenWorkspaceView: View {
                             image = entry.image; review = entry.review; raw = entry.raw; generated = nil
                             mapSolutions = false; selectedFinding = nil
                             if entry.title == ScreenMode.issues.rawValue { mode = .issues }
+                            if entry.title == ScreenMode.suggestions.rawValue { mode = .suggestions; mapSolutions = true }
                             status = "Previous analysis loaded."
                         } label: {
                             HStack {
@@ -499,9 +500,12 @@ struct ScreenWorkspaceView: View {
                     case .regenerate: focus = ""
                     }
                     let prompt: String
-                    if chosenMode == .issues {
+                    if chosenMode == .issues || chosenMode == .suggestions {
+                        let task = chosenMode == .suggestions
+                            ? "Identify actionable visual improvements. For each, describe the current weakness and the specific improvement."
+                            : "Inspect the supplied screenshot for concrete visual usability issues."
                         prompt = """
-                        Inspect the supplied screenshot for concrete visual usability issues.
+                        \(task)
                         Locate each issue precisely on the visible image. Return only JSON:
                         {"summary":"short summary","issues":[],"suggestions":[],"extracted":"",
                          "findings":[{"title":"section name","issue":"specific problem",
@@ -521,16 +525,63 @@ struct ScreenWorkspaceView: View {
                         Use empty arrays or empty string for irrelevant fields. User instructions: \(extra)
                         """
                     }
-                    let answer = try await environment.ollama.conversation(
-                        [ChatMessage(role: "user", content: prompt, images: [data.base64EncodedString()])],
-                        modelOverride: visionModel)
+                    let answer: String
+                    if chosenMode == .issues || chosenMode == .suggestions {
+                        let number: [String: Any] = ["type": "number", "minimum": 0, "maximum": 1000]
+                        let finding: [String: Any] = [
+                            "type": "object", "properties": [
+                                "title": ["type": "string"], "issue": ["type": "string"],
+                                "solution": ["type": "string"], "x1": number, "y1": number,
+                                "x2": number, "y2": number
+                            ], "required": ["title", "issue", "solution", "x1", "y1", "x2", "y2"],
+                            "additionalProperties": false
+                        ]
+                        let schema: [String: Any] = [
+                            "type": "object", "properties": [
+                                "summary": ["type": "string"], "issues": ["type": "array", "items": ["type": "string"]],
+                                "suggestions": ["type": "array", "items": ["type": "string"]],
+                                "extracted": ["type": "string"],
+                                "findings": ["type": "array", "items": finding, "maxItems": 8]
+                            ], "required": ["summary", "issues", "suggestions", "extracted", "findings"],
+                            "additionalProperties": false
+                        ]
+                        answer = try await environment.ollama.structuredVision(prompt, image: data, model: visionModel, schema: schema)
+                    } else {
+                        answer = try await environment.ollama.conversation(
+                            [ChatMessage(role: "user", content: prompt, images: [data.base64EncodedString()])],
+                            modelOverride: visionModel)
+                    }
                     raw = answer
-                    if let start = answer.firstIndex(of: "{"), let end = answer.lastIndex(of: "}"), start <= end {
-                        review = try? JSONDecoder().decode(ScreenReview.self, from: Data(answer[start...end].utf8))
+                    func decodeReview(_ value: String) -> ScreenReview? {
+                        guard let start = value.firstIndex(of: "{"), let end = value.lastIndex(of: "}"), start <= end else { return nil }
+                        return try? JSONDecoder().decode(ScreenReview.self, from: Data(value[start...end].utf8))
+                    }
+                    review = decodeReview(answer)
+                    if review == nil && (chosenMode == .issues || chosenMode == .suggestions) {
+                        // Some vision models wrap or truncate their first response.
+                        let retry = try await environment.ollama.structuredVision(
+                            "Return a compact JSON object matching the schema. At most 3 visible findings. \(prompt)",
+                            image: data, model: visionModel, schema: [
+                                "type": "object", "properties": [
+                                    "summary": ["type": "string"], "issues": ["type": "array", "items": ["type": "string"]],
+                                    "suggestions": ["type": "array", "items": ["type": "string"]],
+                                    "extracted": ["type": "string"],
+                                    "findings": ["type": "array", "items": [
+                                        "type": "object", "properties": [
+                                            "title": ["type": "string"], "issue": ["type": "string"], "solution": ["type": "string"],
+                                            "x1": ["type": "number"], "y1": ["type": "number"],
+                                            "x2": ["type": "number"], "y2": ["type": "number"]
+                                        ], "required": ["title", "issue", "solution", "x1", "y1", "x2", "y2"]
+                                    ]]
+                                ], "required": ["summary", "issues", "suggestions", "extracted", "findings"]
+                            ])
+                        raw = retry
+                        review = decodeReview(retry)
                     }
                     if review == nil {
-                        status = "The vision model returned an unreadable report. Please retry analysis."
-                    } else if chosenMode == .issues {
+                        status = "The vision model did not return a valid report. Check the selected vision model."
+                    } else if chosenMode == .issues || chosenMode == .suggestions {
+                        mapSolutions = chosenMode == .suggestions
                         status = locatedFindings.isEmpty ? "No reliable locations returned." : "\(locatedFindings.count) sections marked on the reference."
                     }
                     history.insert(ScreenEntry(image: image, title: chosenMode.rawValue, review: review, raw: raw), at: 0)
